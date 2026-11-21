@@ -1,0 +1,434 @@
+MacCharge 개발 히스토리 및 작업 중지 인계 기록
+작성: 2026-11-21 14:16 (Asia/Seoul)
+프로젝트: ~/Documents/PythonWorkspace/MacCharge
+최종 패키지: MacCharge 1.0.0 / 빌드 15
+
+[0. 현재 작업 상태 — 최우선]
+사용자가 “지금까지 개발한 것을 파일로 남기고 거기까지만 하라”고 지시했다.
+이 파일 작성으로 작업을 중지한다. 사용자의 새로운 재개 지시 전에는 개발,
+추가 테스트, 앱 재실행, 충전 제어, Helper 설치, AlDente 조작을 진행하지 않는다.
+중지 지시 이후에는 프로젝트 기록 확인과 이 히스토리 작성만 수행했다.
+
+이 기록은 기능 전체 완료 보고서가 아니다. AlDente를 삭제하고 MacCharge만
+사용할 수 있는 안정판으로 검증된 상태가 아니다. 앱/DMG 생성, 모의 테스트
+통과, 실제 하드웨어 제어 확인은 서로 다른 검증 단계로 구분한다.
+
+[1. 요구사항 변화]
+- 기존 프로젝트의 실제 배터리 수집/5초 모니터링/MVVM 연결에서 시작했다.
+- 이후 실제 충전 제한, AlDente 1.39.3 스타일 메뉴바/팝오버/설정 UI,
+  앱 번들과 DMG 생성이 1.0 목표로 추가됐다.
+- 메뉴바/Dock 표시 각각 선택, 백분율 체크박스, 종료 버튼, 대시보드,
+  전체 UI 비교, 투명도/대비 수정, 리소스 최적화 요구를 반영했다.
+- 처음 제외했던 Sailing/Top Up/Calibration/Heat Protection도 지원 여부를
+  조사한 뒤 포함하도록 사용자가 범위를 확장했다. 실제 미검증 기능은
+  사용할 수 있는 것처럼 표시하지 않도록 유지했다.
+- 어댑터 연결 중 목표까지 방전/자동 방전 요구가 추가됐다.
+- 미확인 SMC 명령 실행 금지, 실제 적용값과 요청값 구분, 복원 기록 보존,
+  타 충전 앱과의 충돌 차단 원칙을 유지한다.
+
+[2. 개발 환경]
+- 작업 중 확인한 기기: Apple Silicon arm64, Mac16,5.
+- macOS 27.2.1 (26B131), Xcode 27.2, Swift 6.4.2.
+- Swift Package Manager, SwiftUI + AppKit + IOKit.
+- 프로젝트에는 Git 저장소가 없어 커밋/브랜치 기준의 변경 추적은 없다.
+- 이 히스토리의 날짜/시간 기준은 Asia/Seoul이다.
+
+[3. 구현된 기본 기능]
+배터리 및 모니터링:
+- IOPowerSources 및 AppleSmartBattery/AppleSmartBatteryPack의 제공 정보를 조회.
+- 잔량, 실제 충전/충전 중지/방전/완충, 전원 상태, mAh 용량, 설계/최대 용량,
+  사이클, 제공되는 온도/건강 상태/예상 시간. 없는 값은 N/A.
+- 실제 제공 전류(mA), 전압(mV), 전력(mW)을 A/V/W로 표시한다.
+  없는 전력값을 임의 계산/생성하지 않는다.
+- 5초 갱신, IOPS 전원 변경 알림, 잠자기 중 타이머/읽기 중지,
+  깨우기 후 읽기 재개, 읽기 중 알림을 한 번의 후속 읽기로 병합.
+- 오류 시 마지막 성공 값과 현재 오류/오래된 상태를 별도로 표시한다.
+
+메뉴바/설정:
+- NSStatusItem + NSPopover 수명 관리를 AppKit으로 구현했다.
+- 최초 SwiftUI MenuBarExtra 경로에서 CPU 100%/약 1.3GB 및 아이콘 미표시가
+  관측돼 해당 경로를 교체했다. 현재 이 경로로 되돌리면 안 된다.
+- 배터리 상태 아이콘, 백분율 표시 독립 체크박스, Dock/메뉴바 표시 선택.
+- 둘 다 숨겨 앱에 접근할 수 없는 설정은 차단한다.
+- UserDefaults 설정 저장/복원, SMAppService 로그인 자동 실행 등록/해제.
+- 상시 접근 가능한 종료 버튼, 설정 열기, 메뉴 명령을 제공한다.
+- M 앱 아이콘은 자체 제작. 바깥 배경 투명 PNG/ICNS를 사용한다.
+- 메뉴바 아이콘 내부는 투명, 원본 상태 기호/외곽을 사용하고 16pt로 표시.
+  외곽선 밝기 요청을 반영했다. 상세 출처는 MENU_ICON_ASSETS.md 참조.
+- 앱 화면 배경은 불투명한 라이트/다크 대응으로 글자 대비를 확보한다.
+
+[4. 네이티브 충전 제한 구현]
+- NativePowerBackend -> 비권한 Objective-C MacChargePower 도구 -> PowerUI.
+- PowerUI는 비공개 시스템 인터페이스이며 OS 변경 시 호환성 재검증이 필요.
+- 이 Mac에서 조회한 지원 상한: 80/85/90/95/100%.
+- 100%는 시스템 제한 해제(enabled=false)로 처리한다.
+- 50~79% 및 지원 목록 밖의 값은 실제 제어 대상으로 허용하지 않는다.
+- 원본 설정과 기대 설정을 쓰기 전에 저장하고, 적용 뒤 다시 읽어 검증한다.
+- 실패 시 원본 복원, 실패한 복원 기록 보존, 손상된 기록/모순된 값 차단.
+- 외부 설정이 달라지면 자동 재강제하지 않고 제어 소유권을 중단한다.
+- 시작/깨우기/전원 전환 및 정상 배터리 샘플을 이용한 60초 확인은 읽기만 한다.
+- 타 충전 앱 실행 중 적용/해제 쓰기를 차단한다.
+- 일반 종료에는 네이티브 정책을 유지하며, 제거 준비에서 원본 복원과
+  로그인 등록 해제를 처리한다. 직접 삭제만으로 설정이 복원되지는 않는다.
+
+과거 실제 하드웨어 시험 기록(이번 중지 직전 새로 실행한 시험이 아님):
+- AC/80%에서 85% 상한 등록 후 실제 Charging 전환을 관측했다.
+- 80%로 돌린 뒤 약 60초 후 Not Charging 전환과 원본 복원을 관측했다.
+  해당 시험 기록은 67.360초이다.
+- 80/85/90/95 등록 읽기 및 100%=제한 해제 규칙을 확인하고 원본으로 복원했다.
+- 위 결과는 현 모델/OS의 특정 전환 및 설정 읽기 검증이다. 각 상한에서의
+  장시간 유지, 모든 모델 지원 또는 macOS 보정 충전 차단을 뜻하지 않는다.
+
+[5. 확장 기능]
+Top Up:
+- 기본 관리 상한과 별도로 임시 100% 전환/취소/원래 관리 상한 복원을 구현.
+- 복원 기록, 외부 변경/충돌/재시작/실패 경로를 모의 시험했다.
+- 이전 허용된 시험에서 실제 UI 80 -> Top Up 100 -> 취소 80 및 원본 복원을 확인.
+- 100% 완충부터 실제 케이블 분리까지의 전체 주기는 실기기 미검증이다.
+
+온도/잠자기:
+- 최신 온도와 사용자 기준에 따른 화면 알림. 실제 충전 중단 Heat Protection과 다름.
+- 실제 AC 충전 중이며 목표 미만일 때만 공개 IOPM 유휴 잠자기 방지 assertion 사용.
+- 목표 도달/오류/분리/수면/종료 시 해제 경로를 모의 시험했다.
+- assertion 생성/자체 ID 조회/해제는 이전 실기기 조회 시험에서 성공했다.
+- 실제 덮개 닫기, 물리 잠자기, 장시간 정책 유지 시험은 남아 있다.
+
+[6. 빌드 15 UI 및 리소스 변경]
+- ReferenceDashboard/ReferenceCharging/ReferenceStyle/ReferenceSettingsPages 추가.
+- 대시보드 1100x700pt, 다른 설정 700x700pt, 사이드바 200pt.
+- 대시보드/배터리 관리/자동화/모양 분류와 카드/행/폰트 배치를 재구성했다.
+- 메뉴 선택을 바꾸면 이전 메뉴 포커스 테두리가 남던 문제를 수정했다.
+- 원본 형태의 충전/항해/과열/교정 표시를 구성했으나 미지원 기능은 비활성화.
+- 일정 화면은 준비 중인 자리 표시이며 예약 실행 엔진은 아직 없다.
+- 상당한 에너지를 쓰는 앱 목록 및 미제공 SoC/표시/USB 전력은 N/A로 표시한다.
+- 팝오버 전원 흐름/배터리 사양 표시 체크박스를 실제 화면/설정 저장과 연결했다.
+- SessionTelemetry: 기존 5초 수집을 재사용, 최대 최근 30분/360개 메모리 데이터.
+- 배터리 잔량/온도/시스템 전력/설계 대비 용량/사이클 그래프.
+- 잠자기/조회 누락 구간은 선으로 이어 가짜 데이터를 만들지 않는다.
+- 추가 수집 타이머, DB, 디스크 사용 기록, 지속 애니메이션은 없다.
+- getrusage/Mach로 자기 프로세스 CPU/RSS를 읽는다.
+- 메뉴바 AppKit 속성은 실제 표시 내용이 바뀔 때만 재적용한다.
+- 불필요해진 기존 게이지/용량 비교 뷰 3개를 정리하고 팝오버 전원 흐름은 유지했다.
+
+UI 리소스 출처:
+- 사용자 요청으로 로컬 AlDente 앱의 메뉴바 리소스와 배터리 일러스트 4개를
+  읽어 프로젝트에 복사했다. 앱 코드/업데이터를 실행하는 가져오기 방식은 아니다.
+- 빌드는 프로젝트에 복사된 자산만 사용하며 AlDente를 읽을 필요가 없다.
+- 원본 자산을 자체 제작물로 표시하지 않는다. 출처 문서는 앱에도 동봉했다.
+- 원본 참조 자산의 공개 재배포 권한은 확인하지 않았다.
+- Documentation/MENU_ICON_ASSETS.md, REFERENCE_UI_ASSETS.md 참조.
+
+[7. 방전/자동 방전 — 코드 구현, 미설치/실기기 미검증]
+추가한 구성:
+- Sources/MacChargeDischargeCore/DischargeEngine.swift
+- Sources/MacChargeDischargeIPC/DischargeIPC.swift
+- Sources/MacChargeSMC/Adapter.c 및 include/MacChargeSMC.h
+- Sources/MacChargeDischargeHelper/HelperMain.swift, Hardware.swift, RootStore.swift
+- Sources/MacCharge/DischargeService.swift
+- Scripts/discharge-helper.py, Packaging/com.maccharge.discharge.plist
+- Documentation/DISCHARGE_HELPER.md (설치 변경 내역 및 검증 경계)
+
+완료한 코드/모의 검증:
+- CHIE 고정 키, hex_/1바이트/00 또는 08만 허용하는 드라이버.
+- 일반 실행은 비활성 안내 후 종료. root --serve와 허용 설정 없이는 서비스하지 않음.
+- 초기 3초 호환성 시험: 다시 읽기 및 실제 음수 전류/Battery Power 확인 후 복원.
+- 이 시험을 통과하기 전 일반 방전은 허용하지 않는다.
+- 목표 80/85/90/95%, 15초 통신 갱신 만료, 최대 4시간 제한.
+- 목표/취소/연결 종료/수면 전 복원 시도, 디스크 기록을 먼저 보존.
+- 실패한 복원은 기록을 남기고 복구 대상으로 유지한다.
+- 서명 identifier+정확한 CDHash, 설치 승인 UID 제한 NSXPC 연결.
+- root 소유/권한/심볼릭 링크/ACL 확인, 임의 키/경로/명령 IPC 없음.
+- 유휴 Helper 타이머 없음. 활성 시 5초, 초기 시험 중 1초 watchdog.
+- Top Up 및 상한 변경과 방전의 동시 실행 차단.
+- 자동 방전 선택 저장, Helper 및 호환성 시험 전 UI 비활성.
+- 설치 스크립트 기본 plan은 읽기만 한다. 기존 설치 덮어쓰기를 거부한다.
+- 설치/제거 때 충전 관리 앱이 실행 중이면 거부하며 앱을 스스로 종료하지 않는다.
+- 제거 시 복원 기록이 남아 있으면 거부한다. sudoers/암호 저장/다운로드 없음.
+
+실제로 하지 않은 것:
+- 관리자 Helper 설치 0회, MacCharge SMC 쓰기 0회, 실제 강제 방전 시험 0회.
+- root IPC의 실제 인증/거부, 권한 파일 생성/복원, 실제 수면 전 복원,
+  재부팅 복구, 실제 설치/제거 실패 복구는 아직 시험하지 않았다.
+- 과거 읽기 전용 SMCProbe로 Mac16,5에서 CHIE hex_/1바이트/값0 읽기만 확인했다.
+  읽기 성공을 쓰기/방전 지원 성공으로 간주하면 안 된다.
+- 설치 계획 출력은 installed=false였다. 이후 설치 명령은 실행하지 않았다.
+- 앱에 Helper 실행 파일을 넣는 것과 /Library에 관리자 설치하는 것은 다르다.
+
+기술 참고/라이선스:
+- battery-limit-macos27 MIT 구현의 프로토콜 레이아웃 및 공개 기술 문서 참고.
+- 원본 MIT 고지는 Sources/MacChargeSMC/LICENSE.reference 등에 보존하고 앱에 동봉.
+- 다른 모델에서의 오픈소스 성공 사례는 현재 Mac의 실제 쓰기 검증을 대체하지 않는다.
+
+[8. 마지막 빌드/테스트 및 산출물]
+마지막 통과한 검사:
+- Scripts/check.sh: Swift 6.4.2 swift build / swift test 통과.
+- 총 74개: 72개 통과, 명시 opt-in 하드웨어 쓰기 시험 2개 제외.
+- 잘못된 네이티브 인자는 PowerUI 쓰기 전에 거부.
+- 읽기 전용 probe의 write 인자 거부, Helper 비활성 기본 실행 확인.
+- 설치 plan 출력, launchd plist lint 통과.
+- 로그: .build/final-check15.log
+
+패키지:
+- dist/MacCharge.app (1.0.0 / 15)
+- dist/MacCharge-1.0.dmg
+- dist/MacCharge-1.0.dmg.sha256
+- dist/ui-review/ (라이트/다크 화면 렌더)
+- release 빌드, Info.plist 검사, 로컬 서명 및 DMG checksum 검증 통과.
+- 앱/Helper는 로컬 ad-hoc + Hardened Runtime. Developer ID/Apple 공증 전이다.
+- 로그: .build/package15.log, .build/render15.log
+- DMG SHA256:
+  e7dd21b9ed1878ea19cabcb3bd95881708cd37cf86734613b87259a86482423b
+- 앱 CDHash: 5c79464b06fdbf0f5030784ca883e43983676c8e
+- 방전 Helper CDHash: f9f5081995f8acf8e444ac184c93c20dc7e2618a
+  재빌드하면 해시는 바뀔 수 있으며 실제 설치 허용 핀과 혼동하면 안 된다.
+
+마지막 UI 시험(사용자 명시 허용 범위):
+- MacCharge만 실행해 새 창과 대시보드/충전/팝오버 설정/메뉴바 전환을 확인.
+- 메뉴 선택 이동과 이전 테두리 잔상 없음, 배터리 샘플 수 3 -> 20 증가 확인.
+- 백분율 체크 시 실제 80% 표시, 해제 시 상태 아이콘만 남는 것을 확인.
+- 백분율은 원래 false, 팝오버 두 옵션은 원래 true/true로 복원했다.
+- Helper 미설치 및 충돌 상황의 제어 버튼 비활성 확인. 쓰기 버튼은 누르지 않았다.
+- Cmd+B 팝오버 실제 표시 결과는 해당 AX 관측으로 확정하지 못했다.
+- 실제 관측 당시 80%, 약 25.9~26.1도, 177사이클, 최대/설계8512/8579mAh.
+  이는 그 시점 값이며 현재 상태를 의미하지 않는다.
+- 대시보드 최초 유휴 CPU 약0.1%, RSS약82.0MiB, 화면 전환 후 유휴 단일 ps 관측
+  CPU0.0%, RSS156928KiB(153.3MiB). 장시간 누수/부하 시험을 대체하지 않는다.
+- 마지막 기록상 MacCharge 빌드15는 실행 상태로 남겼다. 중지 지시 후에는
+  실행 여부를 다시 조사하거나 앱을 종료/재실행하지 않았다.
+
+[9. AlDente 관련 조작과 문제 — 사실/미확정 구분]
+과거 사용자 허용을 받은 실제 충전 시험:
+- 당시 AlDente 상한80%를 확인하고 100%로 해제한 뒤 종료했다.
+- MacCharge 실제 네이티브/Top Up 시험 후 원본을 복원했다.
+- AlDente 재실행 때 Helper 업데이트 요구가 나타났으나 승인하지 않았다.
+- 당시 일반 종료가 막혀 활성 상태 보기로 AlDente 본체 종료를 요청했고 종료 확인.
+- 시험 전 네이티브80%와 시험 중 바꾼 AlDente chargeVal=100을 원래80으로 복원했다.
+- 작업 기록에 라이선스 키/라이선스 파일/인증 해제/결제 변경을 수행한 내용은 없다.
+  이 사실만으로 현재 라이선스 문제와 작업 과정의 관련성을 배제할 수는 없다.
+
+이후 사용자 “AlDente를 끄거나 업데이트하지 말라” 지시:
+- 실제 제어 시험을 중단하고 종료/업데이트를 하지 않도록 범위를 변경했다.
+- UI 참조 확인 중 낮은 충전 한도 경고의 취소 버튼을 눌렀고 같은 경고가 다시 떴다.
+- 응답 없음 신고 후 2초 프로세스 샘플에서 NSAlert runModal 대기를 관측했다.
+  이는 정상 사용 가능의 증명이 아니며 실제 멈춤 원인은 확정하지 못했다.
+- 사용자가 직접 처리하겠다고 한 뒤 AlDente 접근을 중단했다.
+
+마지막 사용자 재접근 허용 후 확인(2026-11-21):
+- 앱 대시보드에 Pro 받기/잠금 표시가 있고 설정에
+  “현재 무료 버전을 사용 중입니다” 및 “AlDente Free 1.40.2” 표시를 확인했다.
+- 설치 Info.plist도 버전1.40.2/빌드126으로 확인했다.
+- 앞서 읽었던 1.39.3과 달라졌으나 변경 주체/시점/라이선스 비활성 원인은 미확정.
+- 설정 화면의 자동 업데이트 확인 스위치는 off로 보였고 변경하지 않았다.
+- 설정 초기화/제거/업데이트 버튼은 누르지 않았다.
+- “Pro 받기”를 눌러 복원 경로를 보려는 시도는 자동 승인 검토에서 차단됐다.
+  해당 클릭은 실행되지 않았다. 사용자는 이어서 “MacCharge 개발만 진행”을 선택했다.
+- 따라서 구매/라이선스 입력/재활성화/업데이트/재설치는 진행하지 않았고,
+  AlDente 일반 설정 화면을 본 상태에서 추가 조작을 중단했다.
+- Free 표시 사실은 확인됐지만 이를 해결하거나 원인을 입증한 상태는 아니다.
+
+[10. 미완성/미검증 기능 및 재개 시 우선순위]
+단독 실사용 전 핵심:
+1) 방전 앱/Helper의 비동기 중단·타임아웃·잠자기·복원 경쟁 경로 추가 검토/모의 시험.
+   현재 DischargeService는 NSXPC에 직접 결합되어 있어 가짜 전송 계층 주입을 통한
+   지연 RPC/잠자기 중단 회귀 시험이 다음 검토 후보였다. 아직 수정에 착수하지 않았다.
+2) 사용자 별도 관리자 설치 승인 후 root IPC 서명/UID/파일 보안 및 실제 복원 시험.
+   AlDente 접근 허용을 관리자 설치나 실제 충전 쓰기 허용으로 확대 해석하지 않는다.
+3) 타 충전 앱과 충돌 없는 조건을 사용자가 마련하고 명시 허용한 뒤에만
+   3초 SMC 제어/실제 전류/즉시 복원 시험. 성공 전 지원 완료로 표시하지 않는다.
+4) 실제 케이블 연결/분리, 물리 잠자기/덮개/깨우기, 재부팅/다음 로그인,
+   각 상한 장시간 유지, Top Up 완충-분리, 충돌 앱 실행 중 복원 검증.
+5) 실제 단독 사용의 오류/복원 실패 및 제거 흐름과 장시간 CPU/메모리 관측.
+
+미완성 범위:
+- 50~79% 상한, Sailing, Calibration, 실제 Heat Protection 충전 중단.
+- MagSafe LED, 임의 잔량의 잠자기/종료 시 충전 중단, 일정 예약 엔진.
+- 에너지 영향 앱 목록, 미제공 전력 센서 데이터. 현재 N/A/준비 중/비활성 표시.
+- 최종 팝오버 표시/단축키 경로 추가 확인.
+- 간편한 앱 내 관리자 Helper 설치/권한 안내 흐름 및 실제 설치/제거 검증.
+- Developer ID 서명/Apple 공증/다른 Mac 배포 검증.
+
+일정/완료 판단:
+- 처음의 3~4일은 목표 일정이었고, 실제 완료를 보장한 일정이 아니다.
+- 지금 AlDente 삭제 후 단독 충전 관리 앱으로 사용 가능하다고 권하지 않는다.
+- 새 개발 지시가 오면 이 기록과 실제 소스/최신 로그를 확인하고 단계적으로 재개한다.
+- 추가 개발이나 하드웨어 시험 없이 이 기록 작성에서 멈춘다.
+
+[11. 관련 문서]
+Documentation/VALIDATION.md — 누적 시험/실패 수정/실기기 경계 기록
+Documentation/FEATURE_SUPPORT.md — 확장 기능 지원 범위
+Documentation/DISCHARGE_HELPER.md — Helper 설치 변경 내역/승인/검증 경계
+Documentation/DISCHARGE_DESIGN.md — 조사 및 설계 경과(일부 과거 상태는 최신 기록 우선)
+Documentation/UI_AUDIT.md — 원본 UI 확인 및 반영 경과
+Documentation/MENU_ICON_ASSETS.md / REFERENCE_UI_ASSETS.md — 참조 자산 출처
+Documentation/PLAN.md / README.md — 초기 계획 및 추가 상태
+
+주의: 누적 문서에는 예전 테스트 개수/버전/실행 상태가 남아 있다.
+현재 중지 시점의 요약은 이 파일과 빌드15 최종 로그를 기준으로 한다.
+
+[12. 개발 재개 — 테스트 실행은 개발 뒤로]
+사용자: “알단테는 건드리지말구 계속 개발만 해라.....다 개발하고 테스트 하자”
+- AlDente 앱/프로세스/설정/업데이트/라이선스 접근 없이 프로젝트 소스만 변경.
+- 우선순위1의 DischargeService 전송 계층 분리와 지연 RPC 중단 경쟁 처리 구현.
+- generation별 응답/작업 정리, 잠자기/불안전 샘플의 선점 중단, 연결 해제 후
+  복원 확인 대기, XPC interruption 처리, 1회 continuation 완료 및 4KiB 응답 제한.
+- watchdog 오류를 상태 응답에 보존하고 자동 방전의 오류 후 반복 재시도 차단.
+- 진행 중 중단 버튼 허용, 복원 전 로그인 해제 방지, 방전 중 상한 입력 비활성.
+- 회귀 테스트 소스 작성. 사용자 지시에 따라 테스트는 실행하지 않음.
+- 앱 실행/재실행, root Helper 설치, 실제 충전/SMC 쓰기, 패키지 교체 없음.
+- 전체 기능 개발 완료 아님. 기존 [10] 미완성 범위와 실기기 검증 경계 유지.
+- 최종 swift build --disable-sandbox --build-tests 성공: 앱/Helper/새 회귀 테스트
+  소스의 컴파일만 확인. 테스트 바이너리는 실행하지 않았다.
+- 컴파일 로그: .build/development16-compile.log. dist 패키지는 빌드15 유지.
+
+[13. 개발 재개 후속 — 설치 안내·시작 조건·종료 복원]
+- 사용자 재지시: 계속 실제 개발 진행. AlDente 접근/조작 금지 유지.
+- DischargeReadiness로 방전 시작 허용과 화면 차단 이유를 단일화.
+  미래 시각/범위 밖 잔량/미적용 상한/소유권 없음/전원 미연결을 차단.
+- 앱 내 설치·복원 안내 sheet, 변경 경로/절차/사용자 검토/명령 복사 구현.
+  자동 설치/관리자 프롬프트/터미널 실행 없음. 패키징에 스크립트/문서 동봉 추가.
+- Helper SIGTERM에서 전원 복원 시도 후 종료. 실패 시 저널 보존.
+- 제거 bootout 이후 저널 재검사. 경쟁으로 생긴 저널이 있으면 파일 보존,
+  Helper bootstrap 복구 시도. Python -O에서도 가드 유지하도록 명시적 예외 사용.
+- 팝오버/바로가기 설정에서 실제 메뉴바 팝오버를 여는 버튼 연결.
+- Swift 테스트 소스와 설치기 모의 테스트 소스 작성, check.sh 후속 실행에 연결.
+- swift build --disable-sandbox --build-tests 성공, Python AST 구문 분석 성공.
+  테스트 실행/앱 실행/관리자 설치/실제 충전·방전 쓰기는 하지 않음.
+- 로그 .build/development17-compile.log. dist 앱/DMG는 빌드15 그대로.
+- 전체 기능 완료로 표시하지 않음. 미검증 하드웨어 기능은 기존 차단 유지.
+
+[14. 디버깅 및 추가 기능 일괄 구현]
+사용자: 빌드는 몰아서, 다시 디버깅하고 추가 기능 구현.
+- 중간 빌드 없이 코드 점검/수정과 기능 추가를 모아 진행.
+- Top Up 복원 대기 취소를 무시하던 try? sleep 경로 수정, stop 세대/취소 확인,
+  시작 중 정지 시 복원 기록 보존, 정지 상태의 관측/복원 작업 차단.
+- 배터리 freshness/정상 잔량 공통 확인. Top Up과 유휴 잠자기 방지에 적용.
+- 안내에는 있으나 일반 설정에서 빠진 제거 준비 버튼 실제 연결.
+  자동 방전/유휴 잠자기 해제, Helper 복원 확인, 네이티브 원본 복원 후
+  로그인 항목 해제. 실패 메시지 유지, 준비 중 새 제어/자동 방전 차단.
+- 세션 5/15/30분 범위, 잔량 범위/샘플 평균, CSV/진단 TXT 수동 저장,
+  세션 초기화 추가. 타이머/DB/자동 기록 추가 없음.
+- 짧은 읽기 실패도 차트 세그먼트 분리. 시스템 시각 역행으로 수집이
+  장시간 멈추던 경로 수정. NaN/Infinity 세션값 필터.
+- 관련 모의 테스트 소스 추가. 테스트는 실행하지 않음.
+- AlDente/실제 충전/SMC/Helper 설치에 접근하지 않음. dist 교체하지 않음.
+- 최종 일괄 컴파일 결과는 아래 기록.
+- 일괄 컴파일에서 새 테스트 파일의 Foundation import 누락을 발견해 수정.
+- 제거 준비 중 Top Up 자동 관측/수동 취소와 새 제어가 경쟁하지 않도록
+  관측을 일시 중지하고 준비 종료 시 실행 중인 모델만 관측을 재개.
+- 최종 swift build --disable-sandbox --build-tests 성공 (5.00초).
+  앱/Helper/회귀 테스트 소스의 컴파일만 확인. 테스트 바이너리는 실행 안 함.
+- 로그: .build/development18-compile.log. 사용자 캐시 접근 제한 경고만 남음.
+
+[15. 복원 안정성 및 설치·업데이트 실패 복구 구현]
+사용자 ‘일단 해’에 따라 앞서 제시한 우선순위1·2의 소스 개발 진행.
+- 앱 방전 요청 전 복원 필요 표시 저장, idle 확인 후에만 해제.
+  앱 재시작/Helper 부재 시 표시 유지. 같은 상태 반복 디스크 쓰기 방지.
+- Helper의 연결 종료/잠자기/제어 실패/리스 만료 시 호환성 확인 취소.
+  초기 복원 실패는 watchdog/상태 경로 유지. 앱 허용 설정 손상 시에도
+  own root journal 복원부터 시도하고 클라이언트 없는 recovery-only 모드.
+- 외부 전원 해제 후 저널 정리 실패를 recoveryRequired로 표시.
+- 구 Helper의 새 방전 차단, 상태/중단 복원 허용. 실제 begin 전 capability
+  확인 및 이 확인 도중 취소/연결 세대 변경 시 후속 요청 차단.
+- 설치기 update/repair 추가. 고정 경로 root 백업/체크섬/원자 교체,
+  실패 시 이전 파일/등록 복원, commit 이후 정리 중단은 롤백하지 않음.
+- 백업 손상/외부 설치 파일 변경/방전 저널 잔존은 덮어쓰기·삭제 중단.
+  root-only 상태를 읽지 못하는 비권한 plan은 미확정을 null로 표시.
+- 앱 안내에 update/repair 명령 복사, 설치 복구 상태/구 Helper 안내 반영.
+- Swift 모의 테스트 및 임시 폴더 설치 트랜잭션 테스트 소스 추가.
+  테스트는 실행 안 함. Python AST 분석만 성공. 일괄 컴파일 결과 후속 기록.
+- 알단테 접근/앱 실행/관리자 설치/실제 충전·SMC 쓰기/dist 교체 없음.
+- 최초 일괄 컴파일에서 NSXPCConnection을 MainActor Task로 전달하는
+  Swift 데이터 경쟁 오류를 발견. 연결 invalidate는 원래 콜백에서 수행하고
+  interruption/invalidation cleanup 소유권을 한 번만 획득하도록 수정.
+  이전 연결의 중복 cleanup이 새 연결을 중단하지 않도록 gate 해제도 단일화.
+- 최종 swift build --disable-sandbox --build-tests 성공 (5.95초).
+  로그 .build/development19-compile.log. Python 전체 변경 파일 AST 분석 성공.
+  자동/수동 테스트는 실행하지 않음. 관리자 명령/시스템 변경 없음.
+
+[16. 디버깅 우선 지시 — 실패 재현·수정·자동 검증]
+- 사용자 ‘일단 디버깅부터’에 따라 새 기능 추가 중단, 모의 테스트 실행.
+- 기존 Swift 결과는 98pass+HW2skip, 설치기12pass였음. 이후 추가 재현 수행.
+- 자손 stdout/SIGTERM 무시 재현 0.2초 제한이 3.07초까지 늘어남 확인.
+  nonblocking read/poll로 수정 후 약0.47초 통과. 직접 자식만 종료하며
+  알단테나 다른 기존 프로세스는 접근/종료하지 않음.
+- 모의 네이티브 적용 실패의 알 수 없는 90%를 원본으로 덮어쓰는 경로와
+  supported=false 원본을 기록/쓰기하던 경로를 테스트 실패로 재현 후 수정.
+- 복원 레코드 previous 필드 추가, 직전 관리 상한에서 중단 복구 가능.
+  레거시 JSON 호환, 알려진 중간 상태 복원/모르는 상태 보존 검증.
+- 기록 저장 실패 시 native write 금지, 삭제 실패 시 원본 레코드 유지,
+  재시도에서 불필요한 쓰기 방지. 모의 성공/실패 sync 어댑터 주입.
+- Compatibility probe/DischargeService를 일반 테스트에서 가짜로 완전히
+  분리. 실제 앱/Helper를 시험 도중 발견/연결하는 경로 제거.
+- 최종 Swift105pass+HW2skip(전체107), Python설치기15pass.
+  invalid native set/restore-disabled30개, Helper inactive, probe write거부,
+  launchd plist 및 zsh 구문 검사 통과.
+- check.sh는 MACCHARGE_HARDWARE_TEST=0 강제: 기존 env opt-in 상속 방지.
+- 결과로그 .build/debug20-swift-final.log, debug20-installer-final.log,
+  debug20-boundaries.log. 재현실패는 debug20-pipe-before/control-before.log.
+- 실제 충전/방전/관리자설치/UI실행/AlDente 접근/dist 교체 없음.
+
+[17. 추가 작업 — Top Up 중단 경쟁과 설치 복구 재중단]
+- 새 기능 대신 남은 안정성 점검 진행. Top Up 신규 실패 테스트로
+  적용 중 분리 이벤트 소실, 시작 기록 실패 시 정상 관리 상태 손실,
+  기록 삭제 실패를 성공 표시하는 경우를 재현 후 수정.
+- 활성 기록만 남은 재시작에서 실제 기본 상한85%인데100% 진행으로
+  표시하는 경로 재현. 최신 core 등록값 불일치 시 복원 필요 표시.
+- 이미 취소한 apply/앱 중지 전 조회가 끝난 뒤에도 쓰는 경로 재현.
+  apply 단계별 취소/세대 확인, 실제 쓰기 전이면 기록만 원상 복구.
+  기록 undo 실패 시 previous 포함 복원 기록 보존 검증.
+- Top Up 기록도 공통 durable 저장/삭제 메서드로 처리, 무시하는 setter 제거.
+  작업 중 clear 방지, 완료된 원본 복원 후 남은 예약 Task 취소.
+- 설치 repair 도중 재중단/이전 등록 실패 재시도/rolledBack 정리 중단
+  추가3개 시험 통과. 실제 root 작업 아님, 임시 폴더+OS 도구 대체.
+- 최종 Scripts/check.sh 성공: Swift113pass + 실기기2skip, Python18pass.
+  invalid native 인자/Helper inactive/probe write거부/plan/plist 검사 통과.
+- 로그 .build/debug21-check-final.log. 실제 하드웨어/앱 GUI/알단테 접근/
+  관리자 명령/dist 교체 없음. 조회 plan 당시 Helper installed=false.
+
+[18. 빌드만 요청 — 빌드16 앱·ZIP 준비, 실행 안 함]
+- 사용자: 실행은 직접 하므로 빌드만 하라고 명시. 이후 실행 금지 유지.
+- CFBundleVersion 16, release 컴파일7.51초. iconutil실패로 변경없는 기존
+  유효ICNS 유지. Helper3개/앱 runtime ad-hoc 서명, deep/strict 검증 통과.
+- DMG생성 hdiutil 장치구성오류, diskutil DiskManagement접근불가.
+  추가 권한 요청 없이 앱과 ZIP 준비. 이전DMG는 dist/archive/build15 보관.
+- 최신: dist/MacCharge.app / dist/MacCharge-1.0-build16.zip / ZIP sha256.
+  ZIP 압축해제본 서명/실행파일일치 확인. 앱 내 설치기 소스일치 확인.
+- Packaging/ReadMe.txt 제거준비 경로를 설정>일반으로 정정.
+- 로그 .build/package16-final.log, .build/package16-delivery.log.
+- 앱 실행/재실행/설치/실제충전·방전/AlDente접근/테스트추가실행 없음.
+
+[19. 실행 문제/중복 앱 정리, 빌드18 메뉴바, 빌드19 화면 재구성]
+- 사용자 ‘실행 안됨/왜2개’ -> host 로그/프로세스에서 dist main과
+  dist/dmg-root build16 두 인스턴스 실제 실행 확인(기본 sandbox ps는 못봄).
+- 해당2개 정상종료, 준비용/검증용 복사본 정리. LS 준비용 unreg,
+  검증용은 미등록(-10814). 이후 .app은 dist/MacCharge.app 하나만 유지.
+- AppInstanceLock(flock)/단일 실행 요청전달 및 수동열기 창표시 추가.
+  로그인 AppleEvent 분기. package stage 숨김·자동정리·검증 후 교체.
+  변하지 않은 AppIcon.icns canonical asset 추가해 iconutil 실패 방지.
+- 사용자 ‘프로그램 실행 해’로 이전 ‘빌드만’ 지시의 실행 제한 변경.
+  이후 허용된 MacCharge만 실행/GUI 확인. 알단테는 사용자가 직접 종료.
+- 메뉴바 설정 on/팝오버 우상단인데 아이콘 안 보임. template 강제tint
+  제거 + status item 이름/visible 명시. build18 사용자 ‘이제 보임’ 확인.
+- 사용자 대시보드 구도 재정리 + 스위치 on 색 구분 요청.
+  build19: 요약/세 지표/큰 잔량+작은 온도·전력 3그래프, 안정값은 카드,
+  미지원/앱자원패널은 주 대시보드에서 제거. 내보내기·초기화 메뉴 유지.
+- tint blue가 회색 렌더링되는 문제 직접 PNG 재현. custom ChargeSwitchStyle:
+  blue on/gray off, disabled/Binding/키보드/native toggle AX/reduced-motion 유지.
+- read-only UIReview 격리: UUID defaults, root 연결 불가 fake transport,
+  충돌 앱 조회 없는 native status probe. 2개 real sample 명시 수집.
+- Swift116pass+HW2skip(118), 양 테마 대시보드·스위치 PNG 확인,
+  release/서명/ZIP 압축해제 검증 통과. 로그 dashboard19-final-tests,
+  dashboard19-package-final, dashboard19-render-final. preview .build/ui-review19-final.
+- dist/MacCharge.app(1.0.0/19), MacCharge-1.0-build19.zip 및sha256.
+  실제 설정창 새 대시보드 AX 확인. 앱은 실행 상태. 제어/설치/로그인버튼
+  미조작, 알단테 설정/라이선스/업데이트 미조작.
+[20. 빌드19 실제 80% 충전 제한 확인]
+- 사용자 충전 제한 시험 요청. 시작 AC/76%/charging, native off100.
+- 실제 앱 충전 제어에서 80% 상한 적용. UI 등록확인/native on80/
+  pmset manualChargeLimit80 확인. 76→77→78→79→80% 충전 관측.
+- 80% 도달 직후 charging, 45초 후 AC attached/not charging 확인.
+  추가30초 뒤 20:24:15 KST에도 80%/AC/not charging/on80 유지.
+- 제한80은 활성 상태로 남김. 원래 off100 복원 시험은 이번에 안 함.
+  다른 상한/장시간/잠자기/재부팅 미검증. AlDente 미조작,
+  방전 Helper 설치/SMC 쓰기 없음. Documentation/VALIDATION.md 기록.
+

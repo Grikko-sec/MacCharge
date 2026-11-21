@@ -1,0 +1,84 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:MacCharge}",
+            "name": "Debug MacChargeSMCProbe",
+            "target": "MacChargeSMCProbe",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug MacChargeSMCProbe"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:MacCharge}",
+            "name": "Release MacChargeSMCProbe",
+            "target": "MacChargeSMCProbe",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release MacChargeSMCProbe"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:MacCharge}",
+            "name": "Debug MacChargePower",
+            "target": "MacChargePower",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug MacChargePower"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:MacCharge}",
+            "name": "Release MacChargePower",
+            "target": "MacChargePower",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release MacChargePower"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:MacCharge}",
+            "name": "Debug MacChargeDischargeHelper",
+            "target": "MacChargeDischargeHelper",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug MacChargeDischargeHelper"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:MacCharge}",
+            "name": "Release MacChargeDischargeHelper",
+            "target": "MacChargeDischargeHelper",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release MacChargeDischargeHelper"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:MacCharge}",
+            "name": "Debug MacCharge",
+            "target": "MacCharge",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug MacCharge"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:MacCharge}",
+            "name": "Release MacCharge",
+            "target": "MacCharge",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release MacCharge"
+        }
+    ]
+}

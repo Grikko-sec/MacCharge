@@ -1,0 +1,449 @@
+import AppKit
+import Foundation
+import Testing
+import MacChargeDischargeIPC
+@testable import MacCharge
+
+func sample(_ percent: Int = 80, adapter: Bool = true) -> BatterySnapshot {
+    BatterySnapshot(timestamp: Date(), percentage: percent,
+                    state: adapter ? .notCharging : .discharging, adapterConnected: adapter)
+}
+
+@MainActor
+// Unit fixtures model successful persistence explicitly; they never require
+// access to the user's Library/Preferences from the managed test sandbox.
+func testPreferences() -> PreferencesService {
+    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    return PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
+}
+
+@Test func decoderSeparatesPercentAndMAh() {
+    let snapshot = BatteryDecoder.decode(power: ["Current Capacity": 80, "Max Capacity": 100], registry: ["CurrentCapacity": 80, "MaxCapacity": 100], timestamp: Date())
+    #expect(snapshot.percentage == 80)
+    #expect(snapshot.currentCapacityMAh == nil)
+    #expect(snapshot.maximumCapacityMAh == nil)
+}
+
+@Test func decoderReadsMacOS27NestedCapacityAndPackTemperature() {
+    let snapshot = BatteryDecoder.decode(power: ["Current Capacity": 80, "Max Capacity": 100, "Power Source State": "AC Power", "Is Charging": false],
+        registry: ["BatteryData": ["AppleRawCurrentCapacity": 6587, "FullChargeCapacity": 8479, "DesignCapacity": 8579], "CycleCount": 177],
+        pack: ["BatteryData": ["Temperature": 2723]], timestamp: Date())
+    #expect(snapshot.currentCapacityMAh == 6587)
+    #expect(snapshot.maximumCapacityMAh == 8479)
+    #expect(snapshot.designCapacityMAh == 8579)
+    #expect(snapshot.cycleCount == 177)
+    #expect(snapshot.temperatureCelsius == 27.23)
+    #expect(snapshot.state == .notCharging)
+}
+
+@Test func decoderLegacyCapacityAndMissingValues() {
+    let legacy = BatteryDecoder.decode(power: [:], registry: ["MaxCapacity": 5200, "CurrentCapacity": 2300], timestamp: Date())
+    #expect(legacy.maximumCapacityMAh == 5200)
+    #expect(legacy.currentCapacityMAh == 2300)
+    let missing = BatteryDecoder.decode(power: [:], registry: nil, timestamp: Date())
+    #expect(missing.percentage == nil)
+    #expect(missing.state == .unknown)
+    #expect(missing.temperatureCelsius == nil)
+    #expect(!missing.warnings.isEmpty)
+}
+
+@Test func decoderRejectsMalformedAndSentinelValues() {
+    let value = BatteryDecoder.decode(power: ["Current Capacity": true, "Max Capacity": 100, "Is Charging": true, "Time to Full Charge": 65535], registry: ["CycleCount": -1, "AppleRawMaxCapacity": 0, "Temperature": Double.nan], timestamp: Date())
+    #expect(value.percentage == nil)
+    #expect(value.cycleCount == nil)
+    #expect(value.minutesToFull == nil)
+    #expect(value.maximumCapacityMAh == nil)
+    #expect(value.temperatureCelsius == nil)
+}
+
+@Test func decoderStateAndTimeValidity() {
+    let charging = BatteryDecoder.decode(power: ["Is Charging": true, "Time to Full Charge": 42, "Time to Empty": 250], registry: [:], timestamp: Date())
+    #expect(charging.state == .charging)
+    #expect(charging.minutesToFull == 42)
+    #expect(charging.minutesToEmpty == nil)
+    let discharging = BatteryDecoder.decode(power: ["Is Charging": false, "Power Source State": "Battery Power", "Time to Empty": 125, "Time to Full Charge": 20], registry: [:], timestamp: Date())
+    #expect(discharging.state == .discharging)
+    #expect(discharging.minutesToEmpty == 125)
+    #expect(discharging.minutesToFull == nil)
+    let full = BatteryDecoder.decode(power: ["Is Charging": false, "Is Charged": true], registry: [:], timestamp: Date())
+    #expect(full.state == .fullyCharged)
+    let unpluggedFull = BatteryDecoder.decode(power: ["Is Charging": false, "Is Charged": true,
+        "Power Source State": "Battery Power", "Time to Empty": 240], registry: [:], timestamp: Date())
+    #expect(unpluggedFull.state == .discharging)
+    #expect(unpluggedFull.minutesToEmpty == 240)
+    let unknown = BatteryDecoder.decode(power: ["Current Capacity": 100, "Max Capacity": 100], registry: [:], timestamp: Date())
+    #expect(unknown.state == .unknown) // 100% alone does not prove charged.
+}
+
+@Test func decoderPreservesIOPSPrecedenceWhenRegistryDisagrees() {
+    let ac = BatteryDecoder.decode(
+        power: ["Power Source State": "AC Power", "Is Charging": true, "Time to Full Charge": 42],
+        registry: ["ExternalConnected": false, "IsCharging": false], timestamp: Date())
+    #expect(ac.adapterConnected == true)
+    #expect(ac.state == .charging)
+    #expect(ac.minutesToFull == 42)
+
+    let battery = BatteryDecoder.decode(
+        power: ["Power Source State": "Battery Power", "Is Charging": false, "Time to Empty": 125],
+        registry: ["ExternalConnected": true, "IsCharging": true], timestamp: Date())
+    #expect(battery.adapterConnected == false)
+    #expect(battery.state == .discharging)
+    #expect(battery.minutesToEmpty == 125)
+
+    let stopped = BatteryDecoder.decode(
+        power: ["Power Source State": "AC Power", "Is Charging": true, "Is Charged": true],
+        registry: ["ExternalConnected": true, "IsCharging": false, "FullyCharged": false], timestamp: Date())
+    #expect(stopped.state == .charging)
+}
+
+@Test func decoderTrustsRawUnplugBeforeIOPSButNeverRawConnectedOverIOPS() {
+    let unplugged = BatteryDecoder.decode(
+        power: ["Power Source State": "AC Power", "Is Charging": false],
+        registry: ["ExternalConnected": true, "AppleRawExternalConnected": false, "IsCharging": false], timestamp: Date())
+    #expect(unplugged.adapterConnected == false)
+    #expect(unplugged.state == .discharging)
+
+    // Forced discharge keeps the cable and its adapter details attached, even
+    // if the raw flag drops: IOPS decides, never the early-unplug path.
+    let forced = BatteryDecoder.decode(
+        power: ["Power Source State": "AC Power", "Is Charging": false],
+        registry: ["ExternalConnected": true, "AppleRawExternalConnected": false, "IsCharging": false,
+                   "AdapterDetails": ["Watts": 96]], timestamp: Date())
+    #expect(forced.adapterConnected == true)
+    #expect(forced.state == .notCharging)
+}
+
+@Test func decoderUsesRegistryFlagsOnlyWhenIOPSFlagsAreUnavailable() {
+    let disconnected = BatteryDecoder.decode(
+        power: [:], registry: ["ExternalConnected": false, "IsCharging": false], timestamp: Date())
+    #expect(disconnected.adapterConnected == false)
+    #expect(disconnected.state == .discharging)
+    let connected = BatteryDecoder.decode(
+        power: [:], registry: ["ExternalConnected": true, "IsCharging": false, "FullyCharged": false], timestamp: Date())
+    #expect(connected.adapterConnected == true)
+    #expect(connected.state == .notCharging)
+}
+
+@Test func systemLimitParsingRequiresManualReason() {
+    #expect(SystemLimitParser.parse("No battery level limits set\n") == .disabled)
+    #expect(SystemLimitParser.parse("{ chargeSocLimitReason = manualChargeLimit; chargeSocLimitSoc = 85; }") == .limit(85))
+    #expect(SystemLimitParser.parse("{ chargeSocLimitReason = thermal; chargeSocLimitSoc = 90; }") == .unrecognized)
+    #expect(SystemLimitParser.parse("failure") == .unrecognized)
+}
+
+@MainActor
+@Test func visibilityPersistenceAndReachability() {
+    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let preferences = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
+    #expect(!preferences.showDockIcon && preferences.showMenuBarIcon)
+    #expect(!preferences.setVisibility(dock: false, menuBar: false))
+    #expect(preferences.setVisibility(dock: true, menuBar: false))
+    let restored = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
+    #expect(restored.showDockIcon && !restored.showMenuBarIcon)
+    #expect(!restored.setVisibility(dock: false, menuBar: false))
+}
+
+@MainActor
+@Test func preferenceMigrationAndLimitPersistence() {
+    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    defaults.set(20, forKey: "chargeLimit")
+    defaults.set("Sailing", forKey: "requestedChargeState")
+    let preferences = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
+    #expect(preferences.loadPolicy().limit == 50)
+    preferences.save(ChargePolicy(limit: 85, isEnabled: true))
+    #expect(defaults.object(forKey: "requestedChargeState") == nil)
+    #expect(preferences.loadPolicy() == ChargePolicy(limit: 85, isEnabled: true))
+}
+
+actor FakeReader: BatteryReading {
+    var results: [Result<BatterySnapshot, BatteryReadError>]
+    var reads = 0
+    init(_ values: [Result<BatterySnapshot, BatteryReadError>]) { results = values }
+    func read() throws -> BatterySnapshot {
+        reads += 1
+        guard !results.isEmpty else { throw BatteryReadError.unavailable }
+        return try results.removeFirst().get()
+    }
+}
+
+@MainActor
+func settle(_ condition: () -> Bool) async throws {
+    for _ in 0..<200 {
+        if condition() { return }
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    Issue.record("Asynchronous state did not settle")
+}
+
+@MainActor
+@Test func monitorDetectsACDisconnectSleepWakeAndStops() async throws {
+    let source = FakeReader([.success(sample()), .success(sample(79, adapter: false)), .success(sample(78, adapter: false))])
+    let workspace = NotificationCenter()
+    let power = NotificationCenter()
+    let monitor = BatteryMonitor(reader: source, interval: 60, workspaceCenter: workspace, powerCenter: power, installPowerNotifications: false)
+    monitor.start()
+    monitor.start() // idempotent
+    try await settle { monitor.status == .current }
+    power.post(name: .batteryPowerSourceChanged, object: nil)
+    try await settle { monitor.snapshot?.adapterConnected == false }
+    #expect(monitor.lastAdapterChange != nil)
+    workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+    #expect(monitor.status == .sleeping)
+    let count = await source.reads
+    monitor.refresh()
+    try await Task.sleep(for: .milliseconds(20))
+    #expect(await source.reads == count)
+    workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+    try await settle { monitor.snapshot?.percentage == 78 }
+    #expect(monitor.lastWake != nil)
+    monitor.stop()
+    power.post(name: .batteryPowerSourceChanged, object: nil)
+    #expect(monitor.status == .stopped)
+    #expect(await source.reads == 3)
+}
+
+@MainActor
+@Test func monitorPreservesPreviousValueAndRecoversFromFailure() async throws {
+    let source = FakeReader([.success(sample()), .failure(.unavailable), .success(sample(81))])
+    let monitor = BatteryMonitor(reader: source, interval: 60, installPowerNotifications: false)
+    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: testPreferences(), compatibility: testCompatibility())
+    monitor.start()
+    try await settle { monitor.status == .current }
+    monitor.refresh()
+    try await settle { if case .failed = monitor.status { return true }; return false }
+    #expect(model.percentageText == "80%")
+    #expect(model.isStale)
+    #expect(model.menuBarText.contains("⚠︎"))
+    #expect(model.statusMessage?.contains("마지막 성공 값") == true)
+    monitor.refresh()
+    try await settle { monitor.status == .current }
+    #expect(!model.isStale && model.percentageText == "81%")
+    monitor.stop()
+}
+
+@MainActor
+@Test func missingDataRendersNAAndNeverPolicyState() async throws {
+    let source = FakeReader([.success(BatterySnapshot(timestamp: Date()))])
+    let monitor = BatteryMonitor(reader: source, interval: 60, installPowerNotifications: false)
+    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: testPreferences(), compatibility: testCompatibility())
+    monitor.start()
+    try await settle { monitor.status == .current }
+    for title in ["충전율", "현재 용량", "최대 충전 용량", "사이클 수", "배터리 온도", "배터리 건강 상태", "충전 완료까지"] {
+        #expect(model.details.first { $0.title == title }?.value == "N/A")
+    }
+    model.setLimit(90)
+    #expect(model.actualStateText == "Unknown")
+    monitor.stop()
+}
+
+@MainActor
+@Test func adapterConnectDisconnectReconnectRefreshesUIAutomatically() async throws {
+    let source = FakeReader([.success(sample(80, adapter: false)), .success(sample(80, adapter: true)), .success(sample(79, adapter: false)), .success(sample(79, adapter: true))])
+    let power = NotificationCenter()
+    let monitor = BatteryMonitor(reader: source, interval: 60, powerCenter: power, installPowerNotifications: false)
+    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: testPreferences(), compatibility: testCompatibility())
+    monitor.start()
+    try await settle { monitor.status == .current }
+    #expect(model.adapterText == "Disconnected")
+    for connected in [true, false, true] {
+        power.post(name: .batteryPowerSourceChanged, object: nil)
+        try await settle { monitor.snapshot?.adapterConnected == connected }
+        #expect(model.adapterText == (connected ? "Connected" : "Disconnected"))
+        #expect(monitor.lastAdapterChange != nil)
+    }
+    #expect(await source.reads == 4)
+    #expect(model.policy.limit == 80)
+    monitor.stop()
+}
+
+@MainActor
+@Test func batteryPercentageCheckboxPersistsIndependentlyOfIconVisibility() {
+    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let preferences = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
+    #expect(preferences.showBatteryPercentage)
+    preferences.setShowBatteryPercentage(false)
+    #expect(preferences.showMenuBarIcon)
+    #expect(!preferences.showBatteryPercentage)
+    let restored = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
+    #expect(!restored.showBatteryPercentage)
+    restored.setShowBatteryPercentage(true)
+    #expect(defaults.bool(forKey: "showBatteryPercentage"))
+}
+
+@MainActor
+@Test func referenceMenuArtworkIsBundledAtRequestedSize() throws {
+    for state in MenuBarBatteryIcon.State.allCases {
+        let image = try #require(MenuBarBatteryIcon.image(for: state))
+        #expect(image.size == NSSize(width: 27.5, height: 16))
+        #expect(image.isTemplate)
+        #expect(image.representations.contains { $0.pixelsWide == 55 && $0.pixelsHigh == 32 })
+    }
+    #expect(MenuBarBatteryIcon.make(percentage: 80, isCharging: false, adapterConnected: true) === MenuBarBatteryIcon.image(for: .holding))
+    #expect(MenuBarBatteryIcon.make(percentage: 80, isCharging: true, adapterConnected: true) === MenuBarBatteryIcon.image(for: .charging))
+    #expect(MenuBarBatteryIcon.make(percentage: 80, isCharging: false, adapterConnected: false) === MenuBarBatteryIcon.image(for: .unplugged))
+    #expect(MenuBarBatteryIcon.make(percentage: 82, isCharging: false, adapterConnected: true, isDischarging: true) === MenuBarBatteryIcon.image(for: .unplugged))
+    #expect(MenuBarBatteryIcon.make(percentage: 82, isCharging: true, adapterConnected: true, isDischarging: true) === MenuBarBatteryIcon.image(for: .charging))
+}
+
+@Test func batteryDrainOnACSelectsMinusFromObservedCurrent() {
+    var snapshot = BatterySnapshot(timestamp: Date(), percentage: 82, state: .notCharging, adapterConnected: true)
+    #expect(!snapshot.isDrawingBatteryPower)
+    snapshot.currentMA = -1846
+    #expect(snapshot.isDrawingBatteryPower)
+    snapshot.state = .charging
+    #expect(!snapshot.isDrawingBatteryPower)
+    snapshot.state = .notCharging
+    snapshot.currentMA = -5
+    #expect(!snapshot.isDrawingBatteryPower)
+}
+
+@MainActor
+@Test func menuArtworkKeepsReferenceInteriorClearAtEveryChargeLevel() throws {
+    for level in [0, 20, 80, 100] {
+        let image = MenuBarBatteryIcon.make(percentage: level, isCharging: false, adapterConnected: true)
+        let data = try #require(image.tiffRepresentation)
+        let bitmap = try #require(NSBitmapImageRep(data: data))
+        // Interior whitespace must stay clear: adding capacity fill here
+        // introduced the unwanted lines seen in the menu-bar regression.
+        #expect(bitmap.colorAt(x: 6, y: 20)!.alphaComponent == 0)
+        #expect(bitmap.colorAt(x: 23, y: 15)!.alphaComponent == 0)
+        #expect(bitmap.colorAt(x: 30, y: 15)!.alphaComponent == 1)
+        #expect(bitmap.colorAt(x: 25, y: 15)!.alphaComponent == 0)
+        let shellAlpha = bitmap.colorAt(x: 3, y: 15)!.alphaComponent
+        #expect(shellAlpha > 0.55 && shellAlpha < 0.65)
+        #expect(bitmap.colorAt(x: 15, y: 15)!.alphaComponent == 1)
+        #expect(bitmap.colorAt(x: 43, y: 15)!.alphaComponent == 0)
+    }
+    #expect(MenuBarBatteryIcon.make(percentage: nil, isCharging: false).isTemplate)
+}
+
+actor SuspendedBatteryReader: BatteryReading {
+    private var first: CheckedContinuation<BatterySnapshot, Never>?
+    private var started: CheckedContinuation<Void, Never>?
+    private(set) var reads = 0
+    func read() async -> BatterySnapshot {
+        reads += 1
+        guard reads == 1 else { return sample(79, adapter: false) }
+        return await withCheckedContinuation {
+            first = $0
+            started?.resume()
+            started = nil
+        }
+    }
+    func waitUntilStarted() async {
+        if reads > 0 { return }
+        await withCheckedContinuation { started = $0 }
+    }
+    func releaseFirst() {
+        first?.resume(returning: sample())
+        first = nil
+    }
+}
+
+@MainActor
+@Test func powerEventsDuringReadCoalesceIntoImmediateFollowup() async throws {
+    let reader = SuspendedBatteryReader()
+    let power = NotificationCenter()
+    let monitor = BatteryMonitor(reader: reader, interval: 60, powerCenter: power, installPowerNotifications: false)
+    monitor.start()
+    await reader.waitUntilStarted()
+    for _ in 0..<10 { power.post(name: .batteryPowerSourceChanged, object: nil) }
+    await reader.releaseFirst()
+    try await settle { monitor.snapshot?.adapterConnected == false }
+    #expect(await reader.reads == 2)
+    #expect(monitor.lastAdapterChange != nil)
+    monitor.stop()
+}
+
+@MainActor
+@Test func stopDiscardsQueuedPowerEventsAndLateRead() async throws {
+    let reader = SuspendedBatteryReader()
+    let monitor = BatteryMonitor(reader: reader, interval: 60, installPowerNotifications: false)
+    monitor.start()
+    await reader.waitUntilStarted()
+    monitor.refresh()
+    monitor.stop()
+    await reader.releaseFirst()
+    try await Task.sleep(for: .milliseconds(20))
+    #expect(monitor.status == .stopped)
+    #expect(monitor.snapshot == nil)
+    #expect(await reader.reads == 1)
+}
+
+@Test func telemetryUsesActualUnitsAndPreservesNegativeBatteryPower() {
+    let value = BatteryDecoder.decode(power: ["Power Source State": "AC Power"], registry: [
+        "InstantAmperage": -31, "Voltage": 12233,
+        "PowerTelemetryData": ["BatteryPower": -379, "SystemLoad": 40629, "SystemPowerIn": 40250,
+                               "SystemCurrentIn": 2015, "SystemVoltageIn": 19977],
+        "AdapterDetails": ["Current": 4800, "AdapterVoltage": 20000, "Watts": 96]
+    ], timestamp: Date())
+    #expect(value.currentMA == -31)
+    #expect(value.voltageMV == 12233)
+    #expect(value.batteryPowerWatts == -0.379)
+    #expect(value.systemLoadWatts == 40.629)
+    #expect(value.adapterInputWatts == 40.25)
+    #expect(value.adapterRatedWatts == 96)
+    #expect(value.currentCapacityMAh == nil)
+}
+
+@Test func telemetryDoesNotInventPowerOrReuseDisconnectedAdapterRatings() {
+    let value = BatteryDecoder.decode(power: ["Power Source State": "Battery Power"],
+        registry: ["Amperage": -100, "Voltage": 12000, "AdapterDetails": ["Watts": 96]], timestamp: Date())
+    #expect(value.currentMA == -100)
+    #expect(value.batteryPowerWatts == nil)
+    #expect(value.adapterRatedWatts == nil)
+    let invalid = BatteryDecoder.decode(power: [:], registry: ["Amperage": true, "Voltage": 999999999,
+        "PowerTelemetryData": ["SystemLoad": -1, "BatteryPower": Double.nan]], timestamp: Date())
+    #expect(invalid.currentMA == nil && invalid.voltageMV == nil)
+    #expect(invalid.systemLoadWatts == nil && invalid.batteryPowerWatts == nil)
+}
+
+@MainActor
+@Test func sessionTelemetryIsBoundedAndPreservesMissingMeasurements() {
+    let telemetry = SessionTelemetry(maximumSamples: 3)
+    for index in 0..<5 { telemetry.record(BatterySnapshot(timestamp: Date(timeIntervalSince1970: Double(index * 5)), percentage: 80)) }
+    #expect(telemetry.samples.count == 3)
+    #expect(telemetry.samples.first?.timestamp == Date(timeIntervalSince1970: 10))
+    #expect(telemetry.samples.allSatisfy { $0.systemPower == nil && $0.temperature == nil })
+    telemetry.record(BatterySnapshot(timestamp: Date(timeIntervalSince1970: 21), percentage: 99))
+    #expect(telemetry.samples.last?.percentage == 80)
+    #expect(telemetry.resources.residentBytes != nil)
+}
+
+@Test @MainActor func optionalPopoverAndAutomaticDischargePreferencesPersistIndependently() {
+    let name = "MacChargeTests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: name)!
+    defer { defaults.removePersistentDomain(forName: name) }
+    let preferences = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
+    #expect(preferences.showPopoverPowerFlow && preferences.showPopoverBatteryStats && !preferences.autoDischargeEnabled)
+    preferences.setPopoverDisplay(powerFlow: false, batteryStats: true)
+    preferences.setAutoDischargeEnabled(true)
+    let loaded = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
+    #expect(!loaded.showPopoverPowerFlow && loaded.showPopoverBatteryStats && loaded.autoDischargeEnabled)
+    #expect(loaded.showBatteryPercentage && loaded.showMenuBarIcon)
+}
+
+@Test @MainActor func sessionTelemetryDropsOldSamplesAfterLongSleep() {
+    let telemetry = SessionTelemetry()
+    telemetry.record(BatterySnapshot(timestamp: Date(timeIntervalSince1970: 0), percentage: 85))
+    telemetry.record(BatterySnapshot(timestamp: Date(timeIntervalSince1970: 5), percentage: 85))
+    telemetry.record(BatterySnapshot(timestamp: Date(timeIntervalSince1970: 3600), percentage: 80))
+    #expect(telemetry.samples.count == 1)
+    #expect(telemetry.samples.first?.percentage == 80)
+}
+
+
+@MainActor func testCompatibility() -> CompatibilityService {
+    CompatibilityService(observeApplications: false, probe: { ChargeCompatibility(nativeSupported: true) })
+}
+@MainActor private final class UninstalledTestDischargeTransport: DischargeTransport {
+    var installed: Bool { false }
+    var onDisconnect: (() -> Void)?
+    func request(_ operation: DischargeOperation) async throws -> MacChargeDischargeIPC.DischargeReply {
+        throw DischargeClientError.unavailable
+    }
+    func disconnect() {}
+}
+@MainActor func testDischargeService() -> DischargeService {
+    DischargeService(transport: UninstalledTestDischargeTransport(), recovery: MemoryDischargeRecoveryStore())
+}

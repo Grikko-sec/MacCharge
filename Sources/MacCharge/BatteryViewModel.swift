@@ -408,6 +408,16 @@ final class BatteryViewModel: ObservableObject {
             await self.applyLimit()
         }
     }
+    var limitEditable: Bool {
+        compatibility.result.nativeSupported == true && !controller.isBusy &&
+        !topUp.hasPendingSession && !discharge.hasPendingSession && !isPreparingRemoval
+    }
+    /// One popover step on the native 80–100% / 5% grid, shared by the −/+ buttons and arrow keys.
+    func stepLimit(by delta: Int) {
+        guard limitEditable else { return }
+        let current = [80, 85, 90, 95, 100].contains(policy.limit) ? policy.limit : 80
+        setLimitAndApplySoon(min(100, max(80, current + delta)))
+    }
     func applyLimitNow() async {
         pendingApplyTask?.cancel()
         pendingApplyTask = nil

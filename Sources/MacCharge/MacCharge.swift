@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var lastStatusPresentation: StatusPresentation?
     private let instanceLock = AppInstanceLock()
     private var settingsRequestObserver: NSObjectProtocol?
+    private var popoverKeyMonitor: Any?
     private static let settingsRequest = Notification.Name("com.maccharge.MacCharge.showSettings")
     private struct StatusPresentation: Equatable {
         let title: String
@@ -88,6 +89,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         hosting.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hosting
         popover.behavior = .transient
+        // ←↓ / →↑ step the limit by 5%, Return applies, while the popover is key.
+        popoverKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let keyCode = event.keyCode, windowNumber = event.windowNumber
+            let plain = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard let self, plain, self.popover.isShown, let model = Self.model,
+                      windowNumber == self.popover.contentViewController?.view.window?.windowNumber else { return false }
+                switch keyCode {
+                case 123, 125: model.stepLimit(by: -5)
+                case 124, 126: model.stepLimit(by: 5)
+                case 36, 76: Task { await model.applyLimitNow() }
+                default: return false
+                }
+                return true
+            }
+            return handled ? nil : event
+        }
         popover.animates = false
         observation = model.objectWillChange.handleEvents(receiveOutput: { _ in
             PowerTrace.record("ui.status.enqueue")
@@ -185,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationWillTerminate(_ notification: Notification) {
         Self.model?.stop()
         if let settingsRequestObserver { DistributedNotificationCenter.default().removeObserver(settingsRequestObserver) }
+        if let popoverKeyMonitor { NSEvent.removeMonitor(popoverKeyMonitor) }
         instanceLock.release()
     }
     static func sizePreferences(for section: PreferencesSection) {
@@ -377,51 +396,36 @@ struct BatteryPopover: View {
         // Solid background is intentional: no material/glass dependency or white-on-white transparency.
         .background(surfaceColor.ignoresSafeArea())
     }
-    private var limitEditable: Bool {
-        viewModel.compatibility.result.nativeSupported == true && !viewModel.controller.isBusy &&
-        !viewModel.topUp.hasPendingSession && !viewModel.discharge.hasPendingSession
-    }
-    /// Steps within the native 80–100% / 5% grid. Only the requested value changes;
-    /// hardware is written by Apply (button or Return), as with the slider.
-    private func stepLimit(_ delta: Int) {
-        guard limitEditable else { return }
-        let current = [80, 85, 90, 95, 100].contains(viewModel.policy.limit) ? viewModel.policy.limit : 80
-        viewModel.setLimitAndApplySoon(min(100, max(80, current + delta)))
-    }
     private var limitControl: some View {
         HStack(spacing: 2) {
-            Button { stepLimit(-5) } label: { Image(systemName: "minus").frame(width: 18, height: 18) }
-                .disabled(!limitEditable || viewModel.policy.limit <= 80)
+            Button { viewModel.stepLimit(by: -5) } label: { Image(systemName: "minus").frame(width: 18, height: 18) }
+                .disabled(!viewModel.limitEditable || viewModel.policy.limit <= 80)
                 .accessibilityLabel("상한 5% 낮추기")
             Text("제한: \(viewModel.policy.limit)%")
                 .font(.system(size: 13, weight: .semibold)).monospacedDigit()
                 .frame(minWidth: 74)
-            Button { stepLimit(5) } label: { Image(systemName: "plus").frame(width: 18, height: 18) }
-                .disabled(!limitEditable || viewModel.policy.limit >= 100)
+            Button { viewModel.stepLimit(by: 5) } label: { Image(systemName: "plus").frame(width: 18, height: 18) }
+                .disabled(!viewModel.limitEditable || viewModel.policy.limit >= 100)
                 .accessibilityLabel("상한 5% 높이기")
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 8).padding(.vertical, 6)
         .background(cardColor, in: Capsule())
         .overlay { Capsule().stroke(Color.accentColor, lineWidth: limitFocused ? 2 : 0) }
-        .focusable(limitEditable)
+        // Keeps initial focus off "release"; arrow/Return keys are handled by the
+        // AppDelegate key monitor, which SwiftUI focus inside NSPopover missed.
+        .focusable(viewModel.limitEditable)
         .focused($limitFocused)
         .focusEffectDisabled()
         .defaultFocus($limitFocused, true)
-        .onKeyPress(keys: [.leftArrow, .downArrow]) { _ in stepLimit(-5); return .handled }
-        .onKeyPress(keys: [.rightArrow, .upArrow]) { _ in stepLimit(5); return .handled }
-        .onKeyPress(.return) {
-            if canApply { Task { await viewModel.applyLimitNow() } }
-            return .handled
-        }
-        .onAppear { limitFocused = limitEditable }
+        .onAppear { limitFocused = viewModel.limitEditable }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("충전 상한 \(viewModel.policy.limit)%")
         .accessibilityHint("화살표 키로 5%씩 바꾸고 Return으로 적용합니다")
         .accessibilityAdjustableAction { direction in
             switch direction {
-            case .increment: stepLimit(5)
-            case .decrement: stepLimit(-5)
+            case .increment: viewModel.stepLimit(by: 5)
+            case .decrement: viewModel.stepLimit(by: -5)
             @unknown default: break
             }
         }

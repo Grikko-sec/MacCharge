@@ -641,3 +641,27 @@ final class ControlTestClock {
     #expect(model.appliedLimit == nil)
     #expect(model.chargeBehaviorText == nil)
 }
+
+@MainActor
+@Test func popoverStepsStayOnTheNativeGridAndApply() async throws {
+    let backend = FakeChargeBackend()
+    let preferences = testPreferences()
+    let controller = controller(backend, preferences: preferences)
+    await controller.apply(limit: 85)
+    let compatibility = testCompatibility()
+    _ = await compatibility.refresh()
+    let model = BatteryViewModel(discharge: testDischargeService(),
+        monitor: BatteryMonitor(reader: FakeReader([.success(sample())]), interval: 60, installPowerNotifications: false),
+        preferences: preferences, compatibility: compatibility, controller: controller)
+    model.start()
+    try await settle { model.monitor.status == .current && !controller.isBusy }
+    model.stepLimit(by: -5)
+    #expect(model.policy.limit == 80)
+    model.stepLimit(by: -5)
+    #expect(model.policy.limit == 80) // floor of the native grid
+    try await settle { controller.configuration?.limit == 80 && !controller.isBusy }
+    model.setLimit(50) // legacy off-grid value steps from the 80% floor
+    model.stepLimit(by: 5)
+    #expect(model.policy.limit == 85)
+    model.stop()
+}

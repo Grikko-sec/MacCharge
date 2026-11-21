@@ -227,6 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 struct BatteryPopover: View {
     @ObservedObject var viewModel: BatteryViewModel
     @State private var showDetails = false
+    @FocusState private var limitFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -246,16 +247,13 @@ struct BatteryPopover: View {
     private var content: some View {
         VStack(spacing: 14) {
             HStack(spacing: 8) {
-                Text("제한: \(viewModel.policy.limit)%")
-                    .font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(cardColor, in: Capsule())
+                limitControl
                 Spacer(minLength: 0)
                 Button { Task { await viewModel.setEnabled(false) } } label: {
                     Label("해제", systemImage: "minus.circle")
                 }
                 .disabled(!viewModel.controller.hasRecoveryRecord || viewModel.controller.isBusy || !viewModel.compatibility.result.canApply || viewModel.topUp.hasPendingSession || viewModel.discharge.hasPendingSession)
-                Button { Task { await viewModel.applyLimit(takeOverSystemSetting: viewModel.requiresSystemSettingTakeover) } } label: {
+                Button { Task { await viewModel.applyLimitNow() } } label: {
                     Label(viewModel.requiresSystemSettingTakeover ? "인계·적용" : "적용", systemImage: "plus.circle")
                 }
                 .disabled(!canApply)
@@ -273,6 +271,13 @@ struct BatteryPopover: View {
                             Capsule().fill(Color.accentColor)
                                 .frame(width: geometry.size.width * CGFloat(percentage) / 100)
                         }
+                        if let limit = viewModel.appliedLimit {
+                            // Registered limit marker: where charging stops on this bar.
+                            Capsule().fill(Color.primary.opacity(0.85))
+                                .frame(width: 3, height: 20)
+                                .offset(x: geometry.size.width * CGFloat(limit) / 100 - 1.5)
+                                .accessibilityHidden(true)
+                        }
                         HStack {
                             Image(systemName: viewModel.batterySymbol)
                             Text(viewModel.percentageText).monospacedDigit()
@@ -285,9 +290,16 @@ struct BatteryPopover: View {
                     }
                 }
                 .frame(height: 28)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("잔량 \(viewModel.percentageText)\(viewModel.appliedLimit.map { " · 상한 \($0)%" } ?? "")")
+                if let behavior = viewModel.chargeBehaviorText {
+                    Text(behavior).font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 Slider(value: Binding(get: { Double(max(80, viewModel.policy.limit)) },
-                                      set: { viewModel.setLimit(Int($0)) }), in: 80...100, step: 5)
+                                      set: { viewModel.setLimitAndApplySoon(Int($0)) }), in: 80...100, step: 5)
                     .disabled(viewModel.compatibility.result.nativeSupported != true || viewModel.controller.isBusy || viewModel.topUp.hasPendingSession || viewModel.discharge.hasPendingSession)
+                    .tint(.gray)
                     .accessibilityLabel("충전 상한 · 80–100%")
                 HStack {
                     Text("80%")
@@ -364,6 +376,55 @@ struct BatteryPopover: View {
         .padding(16).frame(width: 400)
         // Solid background is intentional: no material/glass dependency or white-on-white transparency.
         .background(surfaceColor.ignoresSafeArea())
+    }
+    private var limitEditable: Bool {
+        viewModel.compatibility.result.nativeSupported == true && !viewModel.controller.isBusy &&
+        !viewModel.topUp.hasPendingSession && !viewModel.discharge.hasPendingSession
+    }
+    /// Steps within the native 80–100% / 5% grid. Only the requested value changes;
+    /// hardware is written by Apply (button or Return), as with the slider.
+    private func stepLimit(_ delta: Int) {
+        guard limitEditable else { return }
+        let current = [80, 85, 90, 95, 100].contains(viewModel.policy.limit) ? viewModel.policy.limit : 80
+        viewModel.setLimitAndApplySoon(min(100, max(80, current + delta)))
+    }
+    private var limitControl: some View {
+        HStack(spacing: 2) {
+            Button { stepLimit(-5) } label: { Image(systemName: "minus").frame(width: 18, height: 18) }
+                .disabled(!limitEditable || viewModel.policy.limit <= 80)
+                .accessibilityLabel("상한 5% 낮추기")
+            Text("제한: \(viewModel.policy.limit)%")
+                .font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                .frame(minWidth: 74)
+            Button { stepLimit(5) } label: { Image(systemName: "plus").frame(width: 18, height: 18) }
+                .disabled(!limitEditable || viewModel.policy.limit >= 100)
+                .accessibilityLabel("상한 5% 높이기")
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(cardColor, in: Capsule())
+        .overlay { Capsule().stroke(Color.accentColor, lineWidth: limitFocused ? 2 : 0) }
+        .focusable(limitEditable)
+        .focused($limitFocused)
+        .focusEffectDisabled()
+        .defaultFocus($limitFocused, true)
+        .onKeyPress(keys: [.leftArrow, .downArrow]) { _ in stepLimit(-5); return .handled }
+        .onKeyPress(keys: [.rightArrow, .upArrow]) { _ in stepLimit(5); return .handled }
+        .onKeyPress(.return) {
+            if canApply { Task { await viewModel.applyLimitNow() } }
+            return .handled
+        }
+        .onAppear { limitFocused = limitEditable }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("충전 상한 \(viewModel.policy.limit)%")
+        .accessibilityHint("화살표 키로 5%씩 바꾸고 Return으로 적용합니다")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: stepLimit(5)
+            case .decrement: stepLimit(-5)
+            @unknown default: break
+            }
+        }
     }
     private var canApply: Bool {
         viewModel.compatibility.result.canApply && !viewModel.controller.isBusy &&

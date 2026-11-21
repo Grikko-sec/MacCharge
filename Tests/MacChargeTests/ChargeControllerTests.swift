@@ -555,3 +555,89 @@ final class ControlTestClock {
     #expect(notified.count == 1)
     relaunched.stop()
 }
+
+@MainActor
+@Test func popoverEditsAutoApplyOnceWithTheFinalValue() async throws {
+    let backend = FakeChargeBackend()
+    let preferences = testPreferences()
+    let controller = controller(backend, preferences: preferences)
+    await controller.apply(limit: 80)
+    let compatibility = testCompatibility()
+    _ = await compatibility.refresh()
+    let model = BatteryViewModel(discharge: testDischargeService(),
+        monitor: BatteryMonitor(reader: FakeReader([.success(sample())]), interval: 60, installPowerNotifications: false),
+        preferences: preferences, compatibility: compatibility, controller: controller)
+    model.start()
+    try await settle { model.monitor.status == .current && !controller.isBusy }
+    let before = await backend.writes.count
+    for value in [85, 90, 95, 90] { model.setLimitAndApplySoon(value, after: .milliseconds(80)) }
+    try await settle { controller.configuration?.limit == 90 && !controller.isBusy }
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(await backend.writes == Array(await backend.writes.prefix(before)) + [.init(enabled: true, limit: 90)])
+    // Re-selecting the registered value does not rewrite hardware.
+    model.setLimitAndApplySoon(90, after: .milliseconds(20))
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(await backend.writes.count == before + 1)
+    model.stop()
+}
+
+@MainActor
+@Test func popoverEditsNeverAutoTakeOverAnExternalSetting() async throws {
+    let backend = FakeChargeBackend()
+    let preferences = testPreferences()
+    let controller = controller(backend, preferences: preferences)
+    await controller.apply(limit: 80)
+    await backend.changeExternally(.init(enabled: true, limit: 95))
+    let compatibility = testCompatibility()
+    _ = await compatibility.refresh()
+    let model = BatteryViewModel(discharge: testDischargeService(),
+        monitor: BatteryMonitor(reader: FakeReader([.success(sample())]), interval: 60, installPowerNotifications: false),
+        preferences: preferences, compatibility: compatibility, controller: controller)
+    model.start()
+    try await settle { controller.errorMessage != nil && !controller.isBusy }
+    #expect(model.requiresSystemSettingTakeover)
+    let before = await backend.writes.count
+    model.setLimitAndApplySoon(85, after: .milliseconds(20))
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(await backend.writes.count == before)
+    model.stop()
+}
+
+@MainActor
+@Test func chargeBehaviorDescribesWhatMacOSDoesNext() async throws {
+    var made = 0.0
+    func reading(_ percent: Int, _ state: ChargeState, adapter: Bool = true, current: Int = 0) -> BatterySnapshot {
+        made += 0.001 // distinct timestamps so each sample's arrival is observable
+        return BatterySnapshot(timestamp: Date().addingTimeInterval(made), percentage: percent, state: state,
+                               adapterConnected: adapter, currentMA: current)
+    }
+    let cases: [(BatterySnapshot, String?)] = [
+        (reading(80, .notCharging), "곧 85%까지 충전 (최대 약 1분)"),
+        (reading(84, .notCharging), "곧 85%까지 충전 (최대 약 1분)"),
+        (reading(82, .charging, current: 3000), "85%까지 충전 중"),
+        (reading(85, .notCharging), "상한 85% 도달 · 충전 중지"),
+        (reading(88, .notCharging, current: -1300), "상한 85%까지 배터리 사용 중"),
+        (reading(83, .discharging, adapter: false, current: -900), "배터리 사용 중 · 연결하면 85%까지 충전"),
+    ]
+    let backend = FakeChargeBackend()
+    let preferences = testPreferences()
+    let controller = controller(backend, preferences: preferences)
+    await controller.apply(limit: 85)
+    let power = NotificationCenter()
+    let monitor = BatteryMonitor(reader: FakeReader(cases.map { .success($0.0) }), interval: 60, powerCenter: power,
+                                 installPowerNotifications: false)
+    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: preferences,
+        compatibility: testCompatibility(), controller: controller)
+    model.start()
+    #expect(model.appliedLimit == 85)
+    for (index, (snapshot, expected)) in cases.enumerated() {
+        if index > 0 { power.post(name: .batteryPowerSourceChanged, object: nil) }
+        try await settle { monitor.snapshot?.timestamp == snapshot.timestamp }
+        #expect(model.chargeBehaviorText == expected, "case \(index)")
+    }
+    model.stop()
+    // Unlimited (100% / released): no marker and no behavior line.
+    await controller.apply(limit: 100)
+    #expect(model.appliedLimit == nil)
+    #expect(model.chargeBehaviorText == nil)
+}

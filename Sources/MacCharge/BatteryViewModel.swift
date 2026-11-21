@@ -38,6 +38,7 @@ final class BatteryViewModel: ObservableObject {
     private let notifyHeat: (_ celsius: Double, _ threshold: Double) -> Void
     /// Rising-edge latch: one alert per overheat, re-armed after cooling 2°C below the threshold.
     private var heatAlertArmed = true
+    private var pendingApplyTask: Task<Void, Never>?
 
     init(discharge: DischargeService? = nil, monitor: BatteryMonitor = BatteryMonitor(), preferences: PreferencesService = PreferencesService(),
          compatibility: CompatibilityService = CompatibilityService(), controller: ChargeController? = nil,
@@ -129,6 +130,8 @@ final class BatteryViewModel: ObservableObject {
 
     func stop() {
         started = false
+        pendingApplyTask?.cancel()
+        pendingApplyTask = nil
         refreshGeneration += 1
         controlRefreshTask?.cancel()
         controlRefreshTask = nil
@@ -245,6 +248,22 @@ final class BatteryViewModel: ObservableObject {
     }
     var adapterText: String {
         monitor.snapshot?.adapterConnected.map { $0 ? "Connected" : "Disconnected" } ?? "N/A"
+    }
+    /// The limit registered in macOS (last successful read), or nil when charging is unlimited.
+    var appliedLimit: Int? {
+        guard let configuration = controller.configuration, configuration.enabled, configuration.limit < 100 else { return nil }
+        return configuration.limit
+    }
+    /// What macOS will do next under the registered limit. Measured on this Mac:
+    /// powerd re-reads the limit about once a minute, so after raising it charging
+    /// resumes within ~1 minute (43s and ~60s observed), even 5% below the limit.
+    var chargeBehaviorText: String? {
+        guard let limit = appliedLimit, let sample = monitor.snapshot, let percent = sample.percentage else { return nil }
+        if sample.adapterConnected == false { return "배터리 사용 중 · 연결하면 \(limit)%까지 충전" }
+        if sample.state == .charging { return "\(limit)%까지 충전 중" }
+        if sample.isDrawingBatteryPower { return percent > limit ? "상한 \(limit)%까지 배터리 사용 중" : "배터리 사용 중 · 외부 전원 연결됨" }
+        if percent >= limit { return "상한 \(limit)% 도달 · 충전 중지" }
+        return "곧 \(limit)%까지 충전 (최대 약 1분)"
     }
     var stateExplanation: String? {
         guard monitor.snapshot?.state == .notCharging, monitor.snapshot?.adapterConnected == true else { return nil }
@@ -371,6 +390,28 @@ final class BatteryViewModel: ObservableObject {
         guard !isPreparingRemoval, !topUp.hasPendingSession, !discharge.hasPendingSession else { return }
         policy.limit = min(100, max(50, value))
         preferences.save(policy)
+    }
+    /// Popover edits apply on their own once the user pauses, so rapid steps
+    /// write once with the final value. A takeover of another app's setting
+    /// still needs the explicit button; an already-registered value is not rewritten.
+    func setLimitAndApplySoon(_ value: Int, after delay: Duration = .seconds(1)) {
+        setLimit(value)
+        pendingApplyTask?.cancel()
+        pendingApplyTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled else { return }
+            self.pendingApplyTask = nil
+            let target = NativeChargeConfiguration(enabled: self.policy.limit < 100, limit: self.policy.limit)
+            guard self.started, self.compatibility.result.canApply, !self.requiresSystemSettingTakeover,
+                  [80, 85, 90, 95, 100].contains(self.policy.limit),
+                  !(self.controller.isManaged && self.controller.configuration == target) else { return }
+            await self.applyLimit()
+        }
+    }
+    func applyLimitNow() async {
+        pendingApplyTask?.cancel()
+        pendingApplyTask = nil
+        await applyLimit(takeOverSystemSetting: requiresSystemSettingTakeover)
     }
     func startTopUp() async {
         guard !isPreparingRemoval, !discharge.hasPendingSession else { return }

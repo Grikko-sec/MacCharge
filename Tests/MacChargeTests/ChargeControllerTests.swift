@@ -499,3 +499,59 @@ final class ControlTestClock {
     #expect(!service.hasRecoveryRecord)
     #expect(await backend.configuration == NativeChargeConfiguration(enabled: false, limit: 80))
 }
+
+@Test func osUpdateCheckFlagsOnlyUnreadableControlOrAChangedOwnedLimit() {
+    let managed = NativeChargeConfiguration(enabled: true, limit: 80)
+    let session = ChargeControlSession(original: .init(enabled: false, limit: 100), expected: managed)
+    #expect(OSUpdateCheck.evaluate(configuration: nil, session: session) == .controlUnavailable)
+    #expect(OSUpdateCheck.evaluate(configuration: nil, session: nil) == .controlUnavailable)
+    #expect(OSUpdateCheck.evaluate(configuration: managed, session: session) == nil)
+    #expect(OSUpdateCheck.evaluate(configuration: .init(enabled: false, limit: 100), session: session) == .limitChanged(expected: 80))
+    // Never applied by MacCharge, or recovery pending: nothing owned to compare.
+    #expect(OSUpdateCheck.evaluate(configuration: .init(enabled: false, limit: 100), session: nil) == nil)
+    var recovering = session; recovering.needsRecovery = true
+    #expect(OSUpdateCheck.evaluate(configuration: .init(enabled: false, limit: 100), session: recovering) == nil)
+}
+
+@MainActor
+@Test func osUpdateNotifiesOncePerVersionAndClearsWhenResolvedWithoutWriting() async throws {
+    let backend = FakeChargeBackend()
+    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let preferences = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
+    let controller = controller(backend, preferences: preferences)
+    await controller.apply(limit: 80)
+    preferences.markOSVersionChecked("macOS 27.2.1")
+    // The update reset the native limit.
+    await backend.changeExternally(.init(enabled: false, limit: 100))
+    var notified: [OSUpdateCheck.Finding] = []
+    let clock = ControlTestClock()
+    func makeModel(_ version: String) -> BatteryViewModel {
+        BatteryViewModel(discharge: testDischargeService(),
+            monitor: BatteryMonitor(reader: FakeReader([.success(sample()), .success(sample())]), interval: 60,
+                                    installPowerNotifications: false),
+            preferences: preferences, compatibility: testCompatibility(), controller: controller,
+            controlRefreshInterval: 60, now: { clock.date }, osVersion: version, notifyOSUpdate: { notified.append($0) })
+    }
+    let writes = await backend.writes.count
+    let model = makeModel("macOS 27.3")
+    model.start()
+    try await settle { model.osUpdateFinding != nil }
+    #expect(notified == [.limitChanged(expected: 80)])
+    #expect(preferences.lastCheckedOSVersion == "macOS 27.3")
+    #expect(model.warnings.contains { $0.contains("80% 제한") })
+    #expect(await backend.writes.count == writes) // never rewrites on its own
+    // The user re-applies; the next periodic read clears the warning silently.
+    await backend.changeExternally(.init(enabled: true, limit: 80))
+    clock.date += 61
+    model.monitor.refresh()
+    try await settle { model.osUpdateFinding == nil }
+    #expect(notified.count == 1)
+    model.stop()
+    // Same version on the next launch: no repeat notification.
+    let relaunched = makeModel("macOS 27.3")
+    relaunched.start()
+    try await settle { relaunched.monitor.status == .current && !controller.isBusy }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(notified.count == 1)
+    relaunched.stop()
+}

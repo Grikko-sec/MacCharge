@@ -31,10 +31,18 @@ final class BatteryViewModel: ObservableObject {
     @Published private(set) var policy: ChargePolicy
     @Published private(set) var isPreparingRemoval = false
     @Published private(set) var removalMessage: String?
+    @Published private(set) var osUpdateFinding: OSUpdateCheck.Finding?
+    private var pendingOSVersion: String?
+    private let osVersion: String
+    private let notifyOSUpdate: (OSUpdateCheck.Finding) -> Void
 
     init(discharge: DischargeService? = nil, monitor: BatteryMonitor = BatteryMonitor(), preferences: PreferencesService = PreferencesService(),
          compatibility: CompatibilityService = CompatibilityService(), controller: ChargeController? = nil,
-         controlRefreshInterval: TimeInterval = 60, now: @escaping () -> Date = Date.init) {
+         controlRefreshInterval: TimeInterval = 60, now: @escaping () -> Date = Date.init,
+         osVersion: String = OSUpdateCheck.currentOSVersion,
+         notifyOSUpdate: @escaping (OSUpdateCheck.Finding) -> Void = OSUpdateCheck.notify) {
+        self.osVersion = osVersion
+        self.notifyOSUpdate = notifyOSUpdate
         self.discharge = discharge ?? DischargeService()
         self.controller = controller ?? ChargeController(preferences: preferences, compatibility: {
             await compatibility.refresh()
@@ -103,6 +111,12 @@ final class BatteryViewModel: ObservableObject {
         preferences.applyAppearance()
         monitor.start()
         login.refresh()
+        // First launch only records the version; later launches check once after a change.
+        if let checked = preferences.lastCheckedOSVersion {
+            if checked != osVersion { pendingOSVersion = osVersion }
+        } else {
+            preferences.markOSVersionChecked(osVersion)
+        }
         requestControlRefresh()
         if discharge.helperInstalled { Task { await discharge.refresh() } }
     }
@@ -133,6 +147,21 @@ final class BatteryViewModel: ObservableObject {
             await self.controller.refresh()
             guard self.refreshGeneration == token else { return }
             self.controlRefreshTask = nil
+            self.reviewOSUpdate()
+        }
+    }
+    /// Runs after a completed settings read: notifies once per macOS version, and
+    /// keeps the popover warning until a later read shows the issue resolved.
+    private func reviewOSUpdate() {
+        guard pendingOSVersion != nil || osUpdateFinding != nil else { return }
+        let finding = OSUpdateCheck.evaluate(configuration: controller.configuration, session: preferences.controlSession)
+        if let version = pendingOSVersion {
+            pendingOSVersion = nil
+            preferences.markOSVersionChecked(version)
+            if let finding { notifyOSUpdate(finding) }
+            osUpdateFinding = finding
+        } else if finding == nil {
+            osUpdateFinding = nil
         }
     }
     private func updateSleepPrevention(status: MonitorStatus? = nil, enabled: Bool? = nil) {
@@ -227,7 +256,8 @@ final class BatteryViewModel: ObservableObject {
         }
     }
     var warnings: [String] {
-        (monitor.snapshot?.warnings ?? []) + [monitor.notificationWarning, temperatureWarning].compactMap { $0 }
+        (monitor.snapshot?.warnings ?? []) + [monitor.notificationWarning, temperatureWarning,
+            osUpdateFinding.map { "\($0.title). \($0.body)" }].compactMap { $0 }
     }
     var temperatureWarning: String? {
         guard preferences.temperatureWarningEnabled, monitor.status == .current,

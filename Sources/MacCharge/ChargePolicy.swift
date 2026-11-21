@@ -93,6 +93,8 @@ final class PreferencesService: ObservableObject {
     }
     var needsFirstLaunchPresentation: Bool { !defaults.bool(forKey: "hasPresentedSettings") }
     func markFirstLaunchPresented() { defaults.set(true, forKey: "hasPresentedSettings") }
+    var lastCheckedOSVersion: String? { defaults.string(forKey: "lastCheckedOSVersion") }
+    func markOSVersionChecked(_ version: String) { defaults.set(version, forKey: "lastCheckedOSVersion") }
     func applyAppearance() { applyDockVisibility(showDockIcon) }
     @discardableResult
     func setVisibility(dock: Bool, menuBar: Bool) -> Bool {

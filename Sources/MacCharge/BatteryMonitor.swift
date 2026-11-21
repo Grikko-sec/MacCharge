@@ -147,6 +147,7 @@ final class BatteryMonitor: ObservableObject {
                    previous != current {
                     self.lastAdapterChange = value.timestamp
                 }
+                self.dropStaleCurrent(&value)
                 PowerTrace.record("snapshot.publish", "previous={\(PowerTrace.describe(self.snapshot))} next={\(PowerTrace.describe(value))}")
                 self.snapshot = value
                 self.status = .current
@@ -160,6 +161,16 @@ final class BatteryMonitor: ObservableObject {
             }
           }
         }
+    }
+
+    /// The gauge re-measures only every ~60s on AC (measured), so after a power
+    /// change it keeps the previous source's current, which reads as "AC attached
+    /// but draining". A sample taken at the transition itself is still the old
+    /// source's, hence the margin. Missing UpdateTime keeps the value.
+    private func dropStaleCurrent(_ value: inout BatterySnapshot) {
+        guard let change = lastAdapterChange, let measured = value.gaugeUpdatedAt,
+              measured < change.addingTimeInterval(2) else { return }
+        value.currentMA = nil
     }
 
     private func completeRead() {

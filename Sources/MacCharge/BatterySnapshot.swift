@@ -23,6 +23,8 @@ struct BatterySnapshot: Equatable, Sendable {
     var minutesToFull: Int?
     var minutesToEmpty: Int?
     var currentMA: Int?
+    /// Gauge measurement time (AppleSmartBattery UpdateTime); current is only this fresh.
+    var gaugeUpdatedAt: Date?
     var voltageMV: Int?
     var batteryPowerWatts: Double?
     var systemLoadWatts: Double?

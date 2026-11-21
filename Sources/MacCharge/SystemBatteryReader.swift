@@ -111,6 +111,7 @@ enum BatteryDecoder {
             snapshot.currentMA = current
         }
         if let voltage = positive(raw["Voltage"]), voltage <= 100_000 { snapshot.voltageMV = voltage }
+        if let updated = positive(raw["UpdateTime"]) { snapshot.gaugeUpdatedAt = Date(timeIntervalSince1970: TimeInterval(updated)) }
         func watts(_ key: String, signed: Bool = false) -> Double? {
             guard let value = number(telemetry[key]), abs(value) <= 2_000_000, signed || value >= 0 else { return nil }
             return value / 1_000

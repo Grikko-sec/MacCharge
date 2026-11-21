@@ -113,6 +113,39 @@ func testPreferences() -> PreferencesService {
     #expect(forced.state == .notCharging)
 }
 
+@MainActor
+@Test func monitorHidesCurrentMeasuredBeforeThePowerChange() async throws {
+    let start = Date()
+    func reading(_ adapter: Bool, _ current: Int, measuredAfter offset: TimeInterval?) -> BatterySnapshot {
+        var value = BatterySnapshot(timestamp: Date(), percentage: 80, state: adapter ? .notCharging : .discharging,
+                                    adapterConnected: adapter)
+        value.currentMA = current
+        value.gaugeUpdatedAt = offset.map { start.addingTimeInterval($0) }
+        return value
+    }
+    let source = FakeReader([
+        .success(reading(false, -595, measuredAfter: -30)),
+        .success(reading(true, -613, measuredAfter: 0)),     // measured at the plug instant
+        .success(reading(true, -613, measuredAfter: 0)),     // gauge not re-measured yet
+        .success(reading(true, 0, measuredAfter: 60)),       // first AC measurement
+        .success(reading(true, -900, measuredAfter: 120)),   // real drain on AC is still shown
+        .success(reading(true, -700, measuredAfter: nil))])  // no UpdateTime: keep value
+    let power = NotificationCenter()
+    let monitor = BatteryMonitor(reader: source, interval: 60, powerCenter: power, installPowerNotifications: false)
+    monitor.start()
+    try await settle { monitor.snapshot?.currentMA == -595 }
+    for expected: Int? in [nil, nil, 0, -900, -700] {
+        let reads = await source.reads
+        power.post(name: .batteryPowerSourceChanged, object: nil)
+        while await source.reads == reads { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(monitor.snapshot?.adapterConnected == true)
+        #expect(monitor.snapshot?.currentMA == expected)
+        #expect(monitor.snapshot?.isDrawingBatteryPower == ((expected ?? 0) < -10))
+    }
+    monitor.stop()
+}
+
 @Test func decoderUsesRegistryFlagsOnlyWhenIOPSFlagsAreUnavailable() {
     let disconnected = BatteryDecoder.decode(
         power: [:], registry: ["ExternalConnected": false, "IsCharging": false], timestamp: Date())

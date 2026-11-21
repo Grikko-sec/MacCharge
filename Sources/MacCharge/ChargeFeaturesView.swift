@@ -43,7 +43,7 @@ struct ChargeFeaturesView: View {
                 }
             }
             Section("온도 알림") {
-                Toggle("설정 온도 이상이면 앱에 알림 표시", isOn: Binding(
+                Toggle("설정 온도 이상이면 알림", isOn: Binding(
                     get: { viewModel.preferences.temperatureWarningEnabled },
                     set: { viewModel.preferences.setTemperatureWarning(enabled: $0,
                         threshold: viewModel.preferences.temperatureWarningThreshold) }))
@@ -53,7 +53,7 @@ struct ChargeFeaturesView: View {
                     LabeledContent("알림 기준", value: String(format: "%.0f°C", viewModel.preferences.temperatureWarningThreshold))
                 }
                 LabeledContent("현재 온도", value: viewModel.monitor.snapshot?.temperatureCelsius.map { String(format: "%.1f°C", $0) } ?? "N/A")
-                Text("온도 알림은 화면 안내 기능입니다. 충전을 자동 중단하는 Heat Protection은 현재 제어 경로에서 지원하지 않습니다.")
+                Text("기준 온도를 넘으면 macOS 알림을 한 번 보내고 팝오버에 표시합니다. 기준보다 2°C 내려가면 다시 알릴 수 있습니다. 이 Mac은 충전만 멈추는 하드웨어 제어가 없어 충전을 자동 중단하지 않습니다.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("잠자기 동작") {
@@ -67,8 +67,6 @@ struct ChargeFeaturesView: View {
             }
             Section("추가 제어 지원 확인") {
                 feature("Sailing Mode", reason: "충전 재개 하한 및 임의 잔량에서의 중단 제어 미검증")
-                feature("Calibration", reason: "어댑터 연결 중 강제 방전 제어 미검증")
-                feature("Heat Protection", reason: "80% 아래에서도 충전을 중단할 수 있는 제어 미검증")
                 feature("방전 / 자동 방전", reason: "전용 Helper·복원 엔진 구현. 설치와 실제 제어 시험 대기 · 충전 제어 화면 참조")
                 feature("MagSafe LED", reason: "지원 장치 및 LED 제어 인터페이스 미검증")
                 feature("잠자기·종료 시 충전 중단", reason: "임의 잔량에서의 충전 중단 제어 미검증")

@@ -10,7 +10,7 @@ let package = Package(
         .target(name: "MacChargeSMC", exclude: ["LICENSE.reference"], linkerSettings: [.linkedFramework("IOKit")]),
         .executableTarget(name: "MacChargeDischargeHelper", dependencies: ["MacChargeDischargeCore", "MacChargeDischargeIPC", "MacChargeSMC"],
             swiftSettings: [.enableUpcomingFeature("ApproachableConcurrency")]),
-        .executableTarget(name: "MacCharge", dependencies: ["MacChargeDischargeIPC"], resources: [.copy("Resources/MenuBarIcons"), .copy("Resources/ReferenceUI")], swiftSettings: [
+        .executableTarget(name: "MacCharge", dependencies: ["MacChargeDischargeIPC"], resources: [.copy("Resources/MenuBarIcons")], swiftSettings: [
             .enableUpcomingFeature("ApproachableConcurrency")
         ]),
         .executableTarget(name: "MacChargePower", linkerSettings: [.linkedFramework("Foundation")]),

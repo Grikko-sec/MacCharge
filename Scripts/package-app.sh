@@ -16,7 +16,7 @@ cp "$MACCHARGE_BIN_DIR/MacChargeDischargeHelper" "$MACCHARGE_APP/Contents/Helper
 mkdir -p "$MACCHARGE_APP/Contents/Resources/Notices" "$MACCHARGE_APP/Contents/Resources/HelperInstallation"
 cp Scripts/discharge-helper.py "$MACCHARGE_APP/Contents/Resources/HelperInstallation/discharge-helper.py"
 cp Documentation/DISCHARGE_HELPER.md "$MACCHARGE_APP/Contents/Resources/HelperInstallation/DISCHARGE_HELPER.md"
-cp Documentation/MENU_ICON_ASSETS.md Documentation/REFERENCE_UI_ASSETS.md "$MACCHARGE_APP/Contents/Resources/Notices/"
+cp Documentation/MENU_ICON_ASSETS.md "$MACCHARGE_APP/Contents/Resources/Notices/"
 cp Sources/MacChargeSMC/LICENSE.reference "$MACCHARGE_APP/Contents/Resources/Notices/SMC-MIT.txt"
 ditto "$MACCHARGE_BIN_DIR/MacCharge_MacCharge.bundle" "$MACCHARGE_APP/Contents/Resources/MacCharge_MacCharge.bundle"
 cp Packaging/Info.plist "$MACCHARGE_APP/Contents/Info.plist"

@@ -36,14 +36,20 @@ enum OSUpdateCheck {
     }
 
     static func notify(_ finding: Finding) {
-        let title = finding.title, body = finding.body
+        SystemNotification.post(id: "MacCharge.osUpdateCheck", title: finding.title, body: finding.body)
+    }
+}
+
+/// macOS banner delivery; asks for permission on first use. Without it, the
+/// popover warnings remain the only signal.
+enum SystemNotification {
+    static func post(id: String, title: String, body: String) {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
             guard granted else { return }
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body
-            UNUserNotificationCenter.current().add(
-                UNNotificationRequest(identifier: "MacCharge.osUpdateCheck", content: content, trigger: nil))
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
         }
     }
 }

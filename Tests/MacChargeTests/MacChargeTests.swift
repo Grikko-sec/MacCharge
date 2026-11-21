@@ -499,3 +499,46 @@ actor SuspendedBatteryReader: BatteryReading {
 @MainActor func testDischargeService() -> DischargeService {
     DischargeService(transport: UninstalledTestDischargeTransport(), recovery: MemoryDischargeRecoveryStore())
 }
+
+@MainActor
+@Test func heatAlertFiresOncePerOverheatAndRearmsAfterCooling() async throws {
+    func reading(_ celsius: Double) -> BatterySnapshot {
+        var value = sample(80, adapter: true); value.temperatureCelsius = celsius; return value
+    }
+    let temperatures: [Double] = [35, 41, 42.5, 39, 41, 37.9, 40.2]
+    let source = FakeReader(temperatures.map { .success(reading($0)) })
+    let power = NotificationCenter()
+    let monitor = BatteryMonitor(reader: source, interval: 60, powerCenter: power, installPowerNotifications: false)
+    let preferences = testPreferences()
+    preferences.setTemperatureWarning(enabled: true, threshold: 40)
+    var alerts: [Double] = []
+    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: preferences,
+        compatibility: testCompatibility(), controller: controller(FakeChargeBackend(), preferences: preferences),
+        notifyHeat: { celsius, _ in alerts.append(celsius) })
+    model.start()
+    try await settle { monitor.snapshot?.temperatureCelsius == 35 }
+    for expected in temperatures.dropFirst() {
+        power.post(name: .batteryPowerSourceChanged, object: nil)
+        try await settle { monitor.snapshot?.temperatureCelsius == expected }
+    }
+    // 41 alerts; 42.5, 39 (not 2°C below) and the second 41 stay quiet;
+    // 37.9 re-arms, so 40.2 alerts again.
+    #expect(alerts == [41, 40.2])
+    model.stop()
+}
+
+@MainActor
+@Test func heatAlertStaysQuietWhenDisabled() async throws {
+    var hot = sample(80, adapter: true); hot.temperatureCelsius = 45
+    let monitor = BatteryMonitor(reader: FakeReader([.success(hot)]), interval: 60, installPowerNotifications: false)
+    var alerts = 0
+    let preferences = testPreferences()
+    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: preferences,
+        compatibility: testCompatibility(), controller: controller(FakeChargeBackend(), preferences: preferences),
+        notifyHeat: { _, _ in alerts += 1 })
+    model.start()
+    try await settle { monitor.snapshot?.temperatureCelsius == 45 }
+    try await Task.sleep(for: .milliseconds(20))
+    #expect(alerts == 0)
+    model.stop()
+}

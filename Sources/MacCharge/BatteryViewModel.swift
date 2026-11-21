@@ -35,14 +35,19 @@ final class BatteryViewModel: ObservableObject {
     private var pendingOSVersion: String?
     private let osVersion: String
     private let notifyOSUpdate: (OSUpdateCheck.Finding) -> Void
+    private let notifyHeat: (_ celsius: Double, _ threshold: Double) -> Void
+    /// Rising-edge latch: one alert per overheat, re-armed after cooling 2°C below the threshold.
+    private var heatAlertArmed = true
 
     init(discharge: DischargeService? = nil, monitor: BatteryMonitor = BatteryMonitor(), preferences: PreferencesService = PreferencesService(),
          compatibility: CompatibilityService = CompatibilityService(), controller: ChargeController? = nil,
          controlRefreshInterval: TimeInterval = 60, now: @escaping () -> Date = Date.init,
          osVersion: String = OSUpdateCheck.currentOSVersion,
-         notifyOSUpdate: @escaping (OSUpdateCheck.Finding) -> Void = OSUpdateCheck.notify) {
+         notifyOSUpdate: @escaping (OSUpdateCheck.Finding) -> Void = OSUpdateCheck.notify,
+         notifyHeat: @escaping (_ celsius: Double, _ threshold: Double) -> Void = BatteryViewModel.postHeatAlert) {
         self.osVersion = osVersion
         self.notifyOSUpdate = notifyOSUpdate
+        self.notifyHeat = notifyHeat
         self.discharge = discharge ?? DischargeService()
         self.controller = controller ?? ChargeController(preferences: preferences, compatibility: {
             await compatibility.refresh()
@@ -73,6 +78,7 @@ final class BatteryViewModel: ObservableObject {
             let adapterChanged = self.lastAdapter != nil && sample.adapterConnected != self.lastAdapter
             self.lastAdapter = sample.adapterConnected
             self.topUp.observe(sample, status: self.monitor.status)
+            self.reviewHeat(sample)
             let due = self.lastControlRefresh.map { self.now().timeIntervalSince($0) >= self.controlRefreshInterval } ?? true
             if self.topUp.session?.phase != .restoreNeeded && (adapterChanged || due) { self.requestControlRefresh() }
         }.store(in: &subscriptions)
@@ -258,6 +264,20 @@ final class BatteryViewModel: ObservableObject {
     var warnings: [String] {
         (monitor.snapshot?.warnings ?? []) + [monitor.notificationWarning, temperatureWarning,
             osUpdateFinding.map { "\($0.title). \($0.body)" }].compactMap { $0 }
+    }
+    private func reviewHeat(_ sample: BatterySnapshot) {
+        guard started, let celsius = sample.temperatureCelsius else { return }
+        let threshold = preferences.temperatureWarningThreshold
+        if celsius < threshold - 2 { heatAlertArmed = true; return }
+        guard preferences.temperatureWarningEnabled, monitor.status == .current, sample.isFresh(at: now()),
+              celsius >= threshold, heatAlertArmed else { return }
+        heatAlertArmed = false
+        notifyHeat(celsius, threshold)
+    }
+    nonisolated static func postHeatAlert(celsius: Double, threshold: Double) {
+        SystemNotification.post(id: "MacCharge.heatProtection", title: "배터리 온도가 높습니다",
+            body: String(format: "배터리 %.1f°C · 기준 %.0f°C. 고부하 작업을 줄이거나 전원을 분리해 열을 낮추세요. MacCharge는 충전을 자동 중단하지 않습니다.",
+                         celsius, threshold))
     }
     var temperatureWarning: String? {
         guard preferences.temperatureWarningEnabled, monitor.status == .current,

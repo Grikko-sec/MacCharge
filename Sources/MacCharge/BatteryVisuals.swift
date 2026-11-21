@@ -6,9 +6,12 @@ struct BatteryPowerFlow: View {
     let state: ChargeState
     let stateText: String
     let stale: Bool
+    var drawingBattery = false
     private var connected: Bool { adapter == true }
     private var charging: Bool { state == .charging }
-    private var discharging: Bool { state == .discharging }
+    private var discharging: Bool { state == .discharging || drawingBattery }
+    /// The adapter is attached but the pack, not the adapter, is supplying the Mac.
+    private var adapterIdle: Bool { connected && drawingBattery }
     private var tint: Color {
         if stale || state == .unknown { return .secondary }
         if charging || state == .fullyCharged { return .green }
@@ -18,9 +21,9 @@ struct BatteryPowerFlow: View {
         HStack(alignment: .top, spacing: 10) {
             node("powerplug.fill", title: "어댑터", subtitle: adapter.map { $0 ? "연결됨" : "분리됨" } ?? "N/A",
                  tint: connected && !stale ? .green : .secondary)
-            connector(connected ? "arrow.right" : "minus", active: connected, color: .green)
-            node("laptopcomputer", title: "Mac", subtitle: adapter.map { $0 ? "외부 전원" : "배터리 전원" } ?? "N/A",
-                 tint: connected && !stale ? .green : .secondary)
+            connector(adapterIdle ? "pause.fill" : connected ? "arrow.right" : "minus", active: connected && !adapterIdle, color: .green)
+            node("laptopcomputer", title: "Mac", subtitle: adapter.map { $0 && !drawingBattery ? "외부 전원" : "배터리 전원" } ?? "N/A",
+                 tint: connected && !adapterIdle && !stale ? .green : .secondary)
             connector(charging ? "arrow.right" : discharging ? "arrow.left" : connected ? "pause.fill" : "minus",
                       active: charging || discharging)
             node(charging ? "battery.100percent.bolt" : "battery.100percent", title: "배터리", subtitle: stateText, tint: tint)

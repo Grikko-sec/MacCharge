@@ -322,7 +322,8 @@ struct BatteryPopover: View {
             if viewModel.preferences.showPopoverPowerFlow {
             BatteryPowerFlow(adapter: viewModel.monitor.snapshot?.adapterConnected,
                 state: viewModel.monitor.snapshot?.state ?? .unknown,
-                stateText: viewModel.actualStateText, stale: viewModel.isStale)
+                stateText: viewModel.actualStateText, stale: viewModel.isStale,
+                drawingBattery: viewModel.monitor.snapshot?.isDrawingBatteryPower == true)
                 .padding(12).background(cardColor, in: RoundedRectangle(cornerRadius: 16))
 
             }

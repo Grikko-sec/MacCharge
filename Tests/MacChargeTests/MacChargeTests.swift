@@ -270,6 +270,25 @@ func settle(_ condition: () -> Bool) async throws {
 }
 
 @MainActor
+@Test func popoverStateMatchesMenuIconWhenACAttachedPackSupplies() async throws {
+    var draining = sample(81, adapter: true); draining.currentMA = -1331
+    var holding = sample(80, adapter: true); holding.currentMA = 0
+    let source = FakeReader([.success(draining), .success(holding)])
+    let power = NotificationCenter()
+    let monitor = BatteryMonitor(reader: source, interval: 60, powerCenter: power, installPowerNotifications: false)
+    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: testPreferences(), compatibility: testCompatibility())
+    monitor.start()
+    try await settle { monitor.snapshot?.percentage == 81 }
+    #expect(model.actualStateText == "배터리 사용 중")
+    #expect(model.stateExplanation == "외부 전원 연결됨 · 배터리 전력을 사용하고 있습니다.")
+    power.post(name: .batteryPowerSourceChanged, object: nil)
+    try await settle { monitor.snapshot?.percentage == 80 }
+    #expect(model.actualStateText == "충전 중지")
+    #expect(model.stateExplanation == "외부 전원 연결됨 · 시스템이 충전하지 않는 상태입니다.")
+    monitor.stop()
+}
+
+@MainActor
 @Test func adapterConnectDisconnectReconnectRefreshesUIAutomatically() async throws {
     let source = FakeReader([.success(sample(80, adapter: false)), .success(sample(80, adapter: true)), .success(sample(79, adapter: false)), .success(sample(79, adapter: true))])
     let power = NotificationCenter()

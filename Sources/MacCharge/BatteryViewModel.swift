@@ -203,7 +203,8 @@ final class BatteryViewModel: ObservableObject {
         case .charging: "충전 중"
         case .discharging: "방전 중"
         case .fullyCharged: "충전 완료"
-        case .notCharging: "충전 중지"
+        // AC attached but the pack supplies the Mac (measured current), as the menu icon shows.
+        case .notCharging: monitor.snapshot?.isDrawingBatteryPower == true ? "배터리 사용 중" : "충전 중지"
         case .unknown: "Unknown"
         }
     }
@@ -212,6 +213,7 @@ final class BatteryViewModel: ObservableObject {
     }
     var stateExplanation: String? {
         guard monitor.snapshot?.state == .notCharging, monitor.snapshot?.adapterConnected == true else { return nil }
+        if monitor.snapshot?.isDrawingBatteryPower == true { return "외부 전원 연결됨 · 배터리 전력을 사용하고 있습니다." }
         return "외부 전원 연결됨 · 시스템이 충전하지 않는 상태입니다."
     }
     var statusMessage: String? {

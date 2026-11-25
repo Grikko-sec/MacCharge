@@ -433,11 +433,6 @@ final class BatteryViewModel: ObservableObject {
         await topUp.cancel()
         policy = preferences.loadPolicy()
     }
-    func setAutoDischargeEnabled(_ enabled: Bool) {
-        guard !isPreparingRemoval, !enabled || discharge.hardwareVerified else { return }
-        preferences.setAutoDischargeEnabled(enabled)
-        if !enabled { Task { await discharge.stop() } }
-    }
     private var dischargeOwnershipValid: Bool {
         compatibility.result.canApply && controller.isManaged && !topUp.hasPendingSession && policy.isEnabled &&
         controller.configuration == NativeChargeConfiguration(enabled: true, limit: policy.limit)

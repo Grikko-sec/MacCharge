@@ -65,24 +65,6 @@ struct ChargeFeaturesView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 if let error = viewModel.sleepPrevention.errorMessage { Text(error).font(.caption).foregroundStyle(.orange) }
             }
-            Section("추가 제어 지원 확인") {
-                feature("Sailing Mode", reason: "충전 재개 하한 및 임의 잔량에서의 중단 제어 미검증")
-                feature("방전 / 자동 방전", reason: "전용 Helper·복원 엔진 구현. 설치와 실제 제어 시험 대기 · 충전 제어 화면 참조")
-                feature("MagSafe LED", reason: "지원 장치 및 LED 제어 인터페이스 미검증")
-                feature("잠자기·종료 시 충전 중단", reason: "임의 잔량에서의 충전 중단 제어 미검증")
-                Text("미검증 제어는 비활성화합니다. 미검증 SMC 명령은 실행하지 않습니다. 방전 Helper 설치는 별도 관리자 승인 대상입니다.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
         }.formStyle(.grouped).toggleStyle(ChargeSwitchStyle(showsLabel: true))
-    }
-    private func feature(_ title: String, reason: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text(title)
-                Spacer()
-                Label("현재 경로 미지원", systemImage: "lock").font(.caption).foregroundStyle(.secondary)
-            }
-            Text(reason).font(.caption).foregroundStyle(.secondary)
-        }.padding(.vertical, 3)
     }
 }

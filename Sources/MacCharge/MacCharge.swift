@@ -455,7 +455,7 @@ struct BatteryPopover: View {
 
 enum PreferencesSection: String, CaseIterable {
     case dashboard = "대시보드", charging = "충전 제어", features = "확장 기능", battery = "배터리 상세"
-    case sleep = "수면 행동", energy = "에너지 사용", schedule = "일정", shortcuts = "바로 가기", popover = "팝오버"
+    case sleep = "수면 행동", energy = "에너지 사용", shortcuts = "바로 가기", popover = "팝오버"
     case menuBar = "메뉴바", general = "기타", about = "정보"
     var icon: String {
         switch self {
@@ -464,7 +464,6 @@ enum PreferencesSection: String, CaseIterable {
         case .charging: "battery.100percent.bolt"
         case .sleep: "moon.fill"
         case .energy: "leaf"
-        case .schedule: "calendar.badge.clock"
         case .shortcuts: "square.stack.3d.up"
         case .popover: "rectangle.on.rectangle"
         case .features: "switch.2"
@@ -478,7 +477,6 @@ enum PreferencesSection: String, CaseIterable {
         case .dashboard: "배터리와 충전 상태를 한눈에 확인하세요."
         case .sleep: "잠자기 동작과 충전 중 유휴 잠자기 방지"
         case .energy: "시스템 에너지 상태 및 MacCharge 리소스"
-        case .schedule: "앱 실행 중 예약 충전 작업"
         case .shortcuts: "키보드로 자주 사용하는 화면 열기"
         case .popover: "메뉴바 팝오버의 표시 항목"
         case .charging: "요청한 상한과 시스템에 등록된 값을 구분합니다."
@@ -515,7 +513,6 @@ struct PreferencesWindow: View {
                 case .about: about
                 case .sleep: referenceSleep
                 case .energy: referenceEnergy
-                case .schedule: referenceSchedule
                 case .shortcuts: referenceShortcuts
                 case .popover: referencePopover
                 }
@@ -540,7 +537,6 @@ struct PreferencesWindow: View {
             navigationButton(.sleep)
             navigationButton(.energy)
             sidebarHeading("자동화").padding(.top, 10)
-            navigationButton(.schedule)
             navigationButton(.shortcuts)
             sidebarHeading("모양").padding(.top, 10)
             navigationButton(.popover)

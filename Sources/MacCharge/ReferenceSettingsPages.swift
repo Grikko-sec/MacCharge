@@ -19,9 +19,6 @@ extension PreferencesWindow {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                HStack { Label("잠자기 시 충전 중단", systemImage: "powersleep"); Spacer(); Toggle("잠자기 시 충전 중단", isOn: .constant(false)).labelsHidden().disabled(true) }
-                HStack { Label("앱 종료 시 충전 중단", systemImage: "power"); Spacer(); Toggle("앱 종료 시 충전 중단", isOn: .constant(false)).labelsHidden().disabled(true) }
-                Text("임의 잔량에서의 충전 중단 제어를 검증하기 전에는 활성화하지 않습니다.").font(.caption).foregroundStyle(.secondary)
                 ReferenceCard {
                     HStack { Text("마지막 잠자기 복귀"); Spacer(); Text(viewModel.monitor.lastWake?.formatted(date: .omitted, time: .standard) ?? "N/A") }
                         .font(.caption)
@@ -43,23 +40,8 @@ extension PreferencesWindow {
                         LabeledContent("시스템 열부하", value: viewModel.thermalPressureText)
                     }
                 }
-                Label("상당한 에너지를 사용하는 앱", systemImage: "app.badge").fontWeight(.semibold)
-                ReferenceCard { Text("N/A · 지원되는 에너지 영향 정보가 제공되지 않습니다.").font(.caption).foregroundStyle(.secondary) }
             }.padding(20).padding(.top, 12).font(.system(size: 13))
         }
-    }
-    var referenceSchedule: some View {
-        VStack(spacing: 20) {
-            HStack { Text("일정").font(.system(size: 14, weight: .bold)); Spacer(); Button {} label: { Image(systemName: "plus") }.disabled(true) }
-            ReferenceCard {
-                VStack(spacing: 10) {
-                    Image(systemName: "calendar.badge.clock").font(.system(size: 26))
-                    Text("예약 기능 준비 중").font(.headline)
-                    Text("예약 실행과 충돌·복원 검증이 끝나기 전에는 작업을 실행하지 않습니다.").font(.caption).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity).padding(.vertical, 25)
-            }
-            Spacer()
-        }.padding(20).padding(.top, 12)
     }
     var referenceShortcuts: some View {
         VStack(alignment: .leading, spacing: 22) {

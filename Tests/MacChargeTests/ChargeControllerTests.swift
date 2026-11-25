@@ -163,7 +163,7 @@ func controller(_ backend: FakeChargeBackend, preferences: PreferencesService? =
         #expect(!relaunched.isManaged)
         await relaunched.apply(limit: 80)
         #expect(await backend.writes.count == 1)
-        let model = BatteryViewModel(discharge: testDischargeService(), preferences: preferences,
+        let model = BatteryViewModel(preferences: preferences,
             compatibility: testCompatibility(), controller: relaunched)
         #expect(model.requiresSystemSettingTakeover)
         await model.applyLimit(takeOverSystemSetting: model.requiresSystemSettingTakeover)
@@ -303,7 +303,7 @@ final class ControlTestClock {
     let reader = FakeReader([.success(sample()), .success(sample(81)), .success(sample(82)), .success(sample(82, adapter: false))])
     let monitor = BatteryMonitor(reader: reader, interval: 60, installPowerNotifications: false)
     let clock = ControlTestClock()
-    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: preferences,
+    let model = BatteryViewModel(monitor: monitor, preferences: preferences,
         compatibility: testCompatibility(), controller: controller,
         controlRefreshInterval: 60, now: { clock.date })
     model.start()
@@ -348,7 +348,7 @@ final class ControlTestClock {
     let preferences = testPreferences()
     let controller = controller(backend, preferences: preferences)
     await controller.apply(limit: 85)
-    let model = BatteryViewModel(discharge: testDischargeService(), preferences: preferences,
+    let model = BatteryViewModel(preferences: preferences,
         compatibility: testCompatibility(), controller: controller)
     model.setLimit(90)
     #expect(model.policy.limit == 90)
@@ -526,7 +526,7 @@ final class ControlTestClock {
     var notified: [OSUpdateCheck.Finding] = []
     let clock = ControlTestClock()
     func makeModel(_ version: String) -> BatteryViewModel {
-        BatteryViewModel(discharge: testDischargeService(),
+        BatteryViewModel(
             monitor: BatteryMonitor(reader: FakeReader([.success(sample()), .success(sample())]), interval: 60,
                                     installPowerNotifications: false),
             preferences: preferences, compatibility: testCompatibility(), controller: controller,
@@ -564,7 +564,7 @@ final class ControlTestClock {
     await controller.apply(limit: 80)
     let compatibility = testCompatibility()
     _ = await compatibility.refresh()
-    let model = BatteryViewModel(discharge: testDischargeService(),
+    let model = BatteryViewModel(
         monitor: BatteryMonitor(reader: FakeReader([.success(sample())]), interval: 60, installPowerNotifications: false),
         preferences: preferences, compatibility: compatibility, controller: controller)
     model.start()
@@ -590,7 +590,7 @@ final class ControlTestClock {
     await backend.changeExternally(.init(enabled: true, limit: 95))
     let compatibility = testCompatibility()
     _ = await compatibility.refresh()
-    let model = BatteryViewModel(discharge: testDischargeService(),
+    let model = BatteryViewModel(
         monitor: BatteryMonitor(reader: FakeReader([.success(sample())]), interval: 60, installPowerNotifications: false),
         preferences: preferences, compatibility: compatibility, controller: controller)
     model.start()
@@ -626,7 +626,7 @@ final class ControlTestClock {
     let power = NotificationCenter()
     let monitor = BatteryMonitor(reader: FakeReader(cases.map { .success($0.0) }), interval: 60, powerCenter: power,
                                  installPowerNotifications: false)
-    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: preferences,
+    let model = BatteryViewModel(monitor: monitor, preferences: preferences,
         compatibility: testCompatibility(), controller: controller)
     model.start()
     #expect(model.appliedLimit == 85)
@@ -650,7 +650,7 @@ final class ControlTestClock {
     await controller.apply(limit: 85)
     let compatibility = testCompatibility()
     _ = await compatibility.refresh()
-    let model = BatteryViewModel(discharge: testDischargeService(),
+    let model = BatteryViewModel(
         monitor: BatteryMonitor(reader: FakeReader([.success(sample())]), interval: 60, installPowerNotifications: false),
         preferences: preferences, compatibility: compatibility, controller: controller)
     model.start()
@@ -664,4 +664,16 @@ final class ControlTestClock {
     model.stepLimit(by: 5)
     #expect(model.policy.limit == 85)
     model.stop()
+}
+
+@MainActor
+@Test func managedStateStatesTheRegisteredLimit() async {
+    let backend = FakeChargeBackend()
+    let controller = controller(backend)
+    await controller.apply(limit: 80)
+    #expect(controller.message == "충전 제한 적용 중 · 80%")
+    await controller.refresh()
+    #expect(controller.message == "충전 제한 적용 중 · 80%")
+    await controller.apply(limit: 100)
+    #expect(controller.message == "충전 제한 없음 · 100%")
 }

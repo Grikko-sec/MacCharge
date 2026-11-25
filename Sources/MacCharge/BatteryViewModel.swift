@@ -17,7 +17,6 @@ final class BatteryViewModel: ObservableObject {
     let topUp: TopUpService
     let sleepPrevention = SleepPreventionService()
     let telemetry = SessionTelemetry()
-    let discharge: DischargeService
     let login = LoginService()
     private var subscriptions: [AnyCancellable] = []
     private var started = false
@@ -40,7 +39,7 @@ final class BatteryViewModel: ObservableObject {
     private var heatAlertArmed = true
     private var pendingApplyTask: Task<Void, Never>?
 
-    init(discharge: DischargeService? = nil, monitor: BatteryMonitor = BatteryMonitor(), preferences: PreferencesService = PreferencesService(),
+    init(monitor: BatteryMonitor = BatteryMonitor(), preferences: PreferencesService = PreferencesService(),
          compatibility: CompatibilityService = CompatibilityService(), controller: ChargeController? = nil,
          controlRefreshInterval: TimeInterval = 60, now: @escaping () -> Date = Date.init,
          osVersion: String = OSUpdateCheck.currentOSVersion,
@@ -49,7 +48,6 @@ final class BatteryViewModel: ObservableObject {
         self.osVersion = osVersion
         self.notifyOSUpdate = notifyOSUpdate
         self.notifyHeat = notifyHeat
-        self.discharge = discharge ?? DischargeService()
         self.controller = controller ?? ChargeController(preferences: preferences, compatibility: {
             await compatibility.refresh()
         })
@@ -65,7 +63,6 @@ final class BatteryViewModel: ObservableObject {
                           topUp.objectWillChange.eraseToAnyPublisher(),
                           sleepPrevention.objectWillChange.eraseToAnyPublisher(),
                           telemetry.objectWillChange.eraseToAnyPublisher(),
-                          self.discharge.objectWillChange.eraseToAnyPublisher(),
                           login.objectWillChange.eraseToAnyPublisher()] {
             publisher.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         }
@@ -89,11 +86,6 @@ final class BatteryViewModel: ObservableObject {
             if self.started, status == .current, let sample = self.monitor.snapshot { self.telemetry.record(sample) }
             else if status != .current { self.telemetry.markGap() }
             self.updateSleepPrevention(status: status)
-            self.discharge.observe(self.monitor.snapshot, status: status, ownershipValid: self.dischargeOwnershipValid)
-            if self.started, !self.isPreparingRemoval, status == .current, self.preferences.autoDischargeEnabled,
-               self.discharge.hardwareVerified, self.discharge.errorMessage == nil, self.canStartDischarge {
-                Task { [weak self] in await self?.startDischarge(trial: false) }
-            }
         }.store(in: &subscriptions)
         preferences.$keepAwakeUntilLimit.dropFirst().sink { [weak self] enabled in
             self?.updateSleepPrevention(enabled: enabled)
@@ -101,7 +93,6 @@ final class BatteryViewModel: ObservableObject {
         compatibility.$result.map(\.competingApps).removeDuplicates().dropFirst().sink { [weak self] _ in
             guard let self else { return }
             self.requestControlRefresh()
-            if !self.compatibility.result.canApply { self.discharge.observe(nil, status: .stopped, ownershipValid: false) }
         }.store(in: &subscriptions)
         compatibilityObservation = compatibility.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
@@ -125,7 +116,6 @@ final class BatteryViewModel: ObservableObject {
             preferences.markOSVersionChecked(osVersion)
         }
         requestControlRefresh()
-        if discharge.helperInstalled { Task { await discharge.refresh() } }
     }
 
     func stop() {
@@ -139,7 +129,6 @@ final class BatteryViewModel: ObservableObject {
         lastAdapter = nil
         topUp.resetObservation()
         sleepPrevention.stop()
-        discharge.disconnect()
         monitor.stop()
     }
 
@@ -193,7 +182,6 @@ final class BatteryViewModel: ObservableObject {
         !topUp.hasPendingSession && controller.isManaged && controller.configuration?.limit != policy.limit
     }
     var policyStatusText: String {
-        if discharge.hasPendingSession { return "방전 · " + discharge.statusText }
         if topUp.hasPendingSession { return "Top Up · " + topUp.statusText }
         if hasPendingLimit {
             return "Not Applied · 요청 \(policy.limit)% / 등록 \(controller.configuration.map { String($0.limit) } ?? "N/A")%"
@@ -331,7 +319,7 @@ final class BatteryViewModel: ObservableObject {
     }
 
     func setEnabled(_ enabled: Bool) async {
-        guard !isPreparingRemoval, !topUp.hasPendingSession, !discharge.hasPendingSession else { return }
+        guard !isPreparingRemoval, !topUp.hasPendingSession else { return }
         if enabled { await controller.apply(limit: policy.limit, takeOverSystemSetting: requiresSystemSettingTakeover) }
         else { await controller.restore() }
         policy = preferences.loadPolicy()
@@ -345,7 +333,7 @@ final class BatteryViewModel: ObservableObject {
         lastControlRefresh = now()
     }
     func applyLimit(takeOverSystemSetting: Bool = false) async {
-        guard !isPreparingRemoval, !topUp.hasPendingSession, !discharge.hasPendingSession else { return }
+        guard !isPreparingRemoval, !topUp.hasPendingSession else { return }
         await controller.apply(limit: policy.limit, takeOverSystemSetting: takeOverSystemSetting)
         policy = preferences.loadPolicy()
         _ = await compatibility.refresh()
@@ -362,8 +350,8 @@ final class BatteryViewModel: ObservableObject {
         preferences.setKeepAwakeUntilLimit(false)
         sleepPrevention.stop()
         await restoreChargeSettings()
-        guard !controller.hasRecoveryRecord, !topUp.hasPendingSession, !discharge.hasPendingSession, !discharge.installationPending else {
-            removalMessage = discharge.errorMessage ?? controller.errorMessage ?? topUp.errorMessage ?? (discharge.installationPending ? "Helper 설치·업데이트 복구를 먼저 완료하세요." : "복원을 완료하지 못했습니다. 앱과 Helper를 보관하고 복원을 다시 시도하세요.")
+        guard !controller.hasRecoveryRecord, !topUp.hasPendingSession else {
+            removalMessage = controller.errorMessage ?? topUp.errorMessage ?? "복원을 완료하지 못했습니다. 복원을 다시 시도하세요."
             return
         }
         login.refresh()
@@ -372,22 +360,17 @@ final class BatteryViewModel: ObservableObject {
             removalMessage = login.errorMessage ?? sleepPrevention.errorMessage ?? "로그인 항목과 잠자기 방지 상태를 확인하세요."
             return
         }
-        removalMessage = discharge.helperInstalled
-            ? "충전 설정을 복원하고 자동 방전·잠자기 방지·로그인 실행을 해제했습니다. 앱을 종료한 뒤 설치·복원 안내의 Helper 제거 절차를 진행하세요."
-            : "충전 설정을 복원하고 자동 방전·잠자기 방지·로그인 실행을 해제했습니다. 앱을 종료한 뒤 제거할 수 있습니다."
+        removalMessage = "충전 설정을 복원하고 잠자기 방지·로그인 실행을 해제했습니다. 앱을 종료한 뒤 제거할 수 있습니다."
     }
     func restoreChargeSettings() async {
         guard !controller.isBusy, !topUp.isBusy else { return }
-        preferences.setAutoDischargeEnabled(false)
-        if discharge.helperInstalled { await discharge.refresh() }
-        guard await discharge.stop() else { return }
         let hadValidOwnership = controller.hasRecoveryRecord && !preferences.hasCorruptRecoveryRecord
         await controller.restore()
         if controller.errorMessage == nil { topUp.clearAfterSystemRestore(allowCorrupt: hadValidOwnership) }
         policy = preferences.loadPolicy()
     }
     func setLimit(_ value: Int) {
-        guard !isPreparingRemoval, !topUp.hasPendingSession, !discharge.hasPendingSession else { return }
+        guard !isPreparingRemoval, !topUp.hasPendingSession else { return }
         policy.limit = min(100, max(50, value))
         preferences.save(policy)
     }
@@ -410,7 +393,7 @@ final class BatteryViewModel: ObservableObject {
     }
     var limitEditable: Bool {
         compatibility.result.nativeSupported == true && !controller.isBusy &&
-        !topUp.hasPendingSession && !discharge.hasPendingSession && !isPreparingRemoval
+        !topUp.hasPendingSession && !isPreparingRemoval
     }
     /// One popover step on the native 80–100% / 5% grid, shared by the −/+ buttons and arrow keys.
     func stepLimit(by delta: Int) {
@@ -424,7 +407,7 @@ final class BatteryViewModel: ObservableObject {
         await applyLimit(takeOverSystemSetting: requiresSystemSettingTakeover)
     }
     func startTopUp() async {
-        guard !isPreparingRemoval, !discharge.hasPendingSession else { return }
+        guard !isPreparingRemoval else { return }
         await topUp.start(policy: policy, snapshot: monitor.snapshot, status: monitor.status)
         policy = preferences.loadPolicy()
     }
@@ -432,22 +415,6 @@ final class BatteryViewModel: ObservableObject {
         guard !isPreparingRemoval else { return }
         await topUp.cancel()
         policy = preferences.loadPolicy()
-    }
-    private var dischargeOwnershipValid: Bool {
-        compatibility.result.canApply && controller.isManaged && !topUp.hasPendingSession && policy.isEnabled &&
-        controller.configuration == NativeChargeConfiguration(enabled: true, limit: policy.limit)
-    }
-    var dischargeReadiness: DischargeReadiness {
-        DischargeReadiness(helperInstalled: discharge.helperInstalled, installationPending: discharge.installationPending, requiresHelperUpdate: discharge.requiresHelperUpdate, pendingSession: discharge.hasPendingSession || isPreparingRemoval,
-            controllerBusy: controller.isBusy, compatible: compatibility.result.canApply,
-            managed: controller.isManaged, topUpPending: topUp.hasPendingSession,
-            policy: policy, configuration: controller.configuration, snapshot: monitor.snapshot,
-            status: monitor.status, now: now())
-    }
-    var canStartDischarge: Bool { dischargeReadiness.canStart }
-    func startDischarge(trial: Bool) async {
-        guard canStartDischarge else { return }
-        await discharge.begin(target: policy.limit, trial: trial)
     }
     private func capacity(_ value: Int?) -> String { value.map { "\($0) mAh" } ?? "N/A" }
     private func duration(_ value: Int?) -> String {

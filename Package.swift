@@ -5,18 +5,13 @@ let package = Package(
     name: "MacCharge",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "MacChargeDischargeCore"),
-        .target(name: "MacChargeDischargeIPC"),
-        .target(name: "MacChargeSMC", exclude: ["LICENSE.reference"], linkerSettings: [.linkedFramework("IOKit")]),
-        .executableTarget(name: "MacChargeDischargeHelper", dependencies: ["MacChargeDischargeCore", "MacChargeDischargeIPC", "MacChargeSMC"],
-            swiftSettings: [.enableUpcomingFeature("ApproachableConcurrency")]),
-        .executableTarget(name: "MacCharge", dependencies: ["MacChargeDischargeIPC"], resources: [.copy("Resources/MenuBarIcons")], swiftSettings: [
+        .executableTarget(name: "MacCharge", resources: [.copy("Resources/MenuBarIcons")], swiftSettings: [
             .enableUpcomingFeature("ApproachableConcurrency")
         ]),
         .executableTarget(name: "MacChargePower", linkerSettings: [.linkedFramework("Foundation")]),
         .executableTarget(name: "MacChargeSMCProbe", exclude: ["LICENSE.reference"],
             linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreFoundation")]),
-        .testTarget(name: "MacChargeTests", dependencies: ["MacCharge", "MacChargeDischargeCore", "MacChargeDischargeIPC"], swiftSettings: [
+        .testTarget(name: "MacChargeTests", dependencies: ["MacCharge"], swiftSettings: [
             .enableUpcomingFeature("ApproachableConcurrency")
         ])
     ]

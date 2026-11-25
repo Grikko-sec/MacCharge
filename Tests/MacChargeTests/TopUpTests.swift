@@ -109,7 +109,7 @@ func managedTopUpFixture() async -> (FakeChargeBackend, PreferencesService, Char
     hot.temperatureCelsius = 43
     let reader = FakeReader([.success(hot), .failure(.unavailable), .success(sample())])
     let monitor = BatteryMonitor(reader: reader, interval: 60, installPowerNotifications: false)
-    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: preferences,
+    let model = BatteryViewModel(monitor: monitor, preferences: preferences,
         compatibility: testCompatibility())
     monitor.start()
     try await settle { monitor.status == .current }
@@ -146,7 +146,7 @@ func managedTopUpFixture() async -> (FakeChargeBackend, PreferencesService, Char
     let corruptPreferences = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
     let core = controller(backend, preferences: corruptPreferences)
     await core.refresh()
-    let model = BatteryViewModel(discharge: testDischargeService(), preferences: corruptPreferences,
+    let model = BatteryViewModel(preferences: corruptPreferences,
         compatibility: testCompatibility(), controller: core)
     #expect(model.topUp.hasPendingSession)
     await model.applyLimit()
@@ -163,7 +163,7 @@ func managedTopUpFixture() async -> (FakeChargeBackend, PreferencesService, Char
     let power = NotificationCenter()
     let reader = FakeReader([.success(sample()), .success(sample(80, adapter: false))])
     let monitor = BatteryMonitor(reader: reader, interval: 60, powerCenter: power, installPowerNotifications: false)
-    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: preferences,
+    let model = BatteryViewModel(monitor: monitor, preferences: preferences,
         compatibility: testCompatibility(), controller: core)
     model.start()
     try await settle { monitor.status == .current && !core.isBusy }

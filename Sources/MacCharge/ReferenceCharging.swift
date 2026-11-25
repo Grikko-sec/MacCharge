@@ -13,7 +13,7 @@ struct ReferenceHelp: View {
 struct ReferenceCharging: View {
     @ObservedObject var model: BatteryViewModel
     var openFeatures: () -> Void
-    private var blocked: Bool { model.isPreparingRemoval || ![80, 85, 90, 95, 100].contains(model.policy.limit) || !model.compatibility.result.canApply || model.controller.isBusy || model.topUp.hasPendingSession || model.discharge.hasPendingSession }
+    private var blocked: Bool { model.isPreparingRemoval || ![80, 85, 90, 95, 100].contains(model.policy.limit) || !model.compatibility.result.canApply || model.controller.isBusy || model.topUp.hasPendingSession }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -24,7 +24,7 @@ struct ReferenceCharging: View {
                     Spacer()
                     TextField("", value: Binding(get: { model.policy.limit }, set: { model.setLimit($0) }), format: .number)
                         .textFieldStyle(.roundedBorder).font(.system(size: 14, weight: .bold)).multilineTextAlignment(.center)
-                        .frame(width: 46).disabled(model.isPreparingRemoval || model.controller.isBusy || model.topUp.hasPendingSession || model.discharge.hasPendingSession)
+                        .frame(width: 46).disabled(model.isPreparingRemoval || model.controller.isBusy || model.topUp.hasPendingSession)
                         .onSubmit { if !blocked { Task { await model.applyLimit(takeOverSystemSetting: model.requiresSystemSettingTakeover) } } }
                     Text("%").fontWeight(.semibold)
                 }.font(.system(size: 14))

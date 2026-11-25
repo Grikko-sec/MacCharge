@@ -16,7 +16,6 @@ struct ReferenceDashboard: View {
     }
     private var controlStatus: String {
         if model.controller.isBusy { return "설정 확인 중" }
-        if model.discharge.hasPendingSession { return "방전·복원 확인" }
         if model.topUp.hasPendingSession { return "Top Up" }
         if model.hasPendingLimit { return "상한 변경 대기" }
         return model.controller.isManaged ? "상한 관리 중" : "제어 미적용"
@@ -62,7 +61,7 @@ struct ReferenceDashboard: View {
         }
         .background {
             if PowerTrace.enabled {
-                PowerTraceView(surface: "dashboard", snapshot: sample, dischargePhase: model.discharge.phase)
+                PowerTraceView(surface: "dashboard", snapshot: sample)
             }
         }
         .confirmationDialog("현재 메모리의 세션 데이터를 지울까요?", isPresented: $showResetConfirmation) {

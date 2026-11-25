@@ -66,11 +66,10 @@ enum PowerTrace {
 struct PowerTraceView: NSViewRepresentable {
     let surface: String
     let snapshot: BatterySnapshot?
-    let dischargePhase: String
 
     func makeNSView(context: Context) -> TraceView { TraceView() }
     func updateNSView(_ view: TraceView, context: Context) {
-        view.details = "surface=\(surface) phase=\(dischargePhase) \(PowerTrace.describe(snapshot))"
+        view.details = "surface=\(surface) \(PowerTrace.describe(snapshot))"
         view.events = snapshot?.traceEvents ?? []
         PowerTrace.record("ui.swiftui.update", view.details, events: view.events)
         view.needsDisplay = true

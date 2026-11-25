@@ -31,7 +31,7 @@ struct ChargeFeaturesView: View {
                 } else {
                     Button("100% Top Up 시작") { Task { await viewModel.startTopUp() } }
                         .disabled(viewModel.isPreparingRemoval || !viewModel.topUp.canStart(policy: viewModel.policy, snapshot: viewModel.monitor.snapshot,
-                            status: viewModel.monitor.status) || !viewModel.compatibility.result.canApply || viewModel.discharge.hasPendingSession)
+                            status: viewModel.monitor.status) || !viewModel.compatibility.result.canApply)
                 }
                 if !viewModel.controller.isManaged && !viewModel.topUp.hasPendingSession {
                     Text("전원을 연결하고 충전 제어에서 80~95% 상한을 먼저 적용하세요.").font(.caption).foregroundStyle(.secondary)

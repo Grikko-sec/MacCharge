@@ -160,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         button.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         button.toolTip = "MacCharge · \(model.actualStateText)"
         button.setAccessibilityLabel("MacCharge \(model.menuBarText)")
-        PowerTrace.record("ui.status.applied", "phase=\(model.discharge.phase) \(PowerTrace.describe(model.monitor.snapshot))")
+        PowerTrace.record("ui.status.applied", PowerTrace.describe(model.monitor.snapshot))
     }
     @objc private func togglePopover(_ sender: Any?) {
         guard let button = statusItem?.button else { return }
@@ -259,7 +259,7 @@ struct BatteryPopover: View {
         .background(surfaceColor.ignoresSafeArea())
         .background {
             if PowerTrace.enabled {
-                PowerTraceView(surface: "popover", snapshot: viewModel.monitor.snapshot, dischargePhase: viewModel.discharge.phase)
+                PowerTraceView(surface: "popover", snapshot: viewModel.monitor.snapshot)
             }
         }
     }
@@ -271,7 +271,7 @@ struct BatteryPopover: View {
                 Button { Task { await viewModel.setEnabled(false) } } label: {
                     Label("해제", systemImage: "minus.circle")
                 }
-                .disabled(!viewModel.controller.hasRecoveryRecord || viewModel.controller.isBusy || !viewModel.compatibility.result.canApply || viewModel.topUp.hasPendingSession || viewModel.discharge.hasPendingSession)
+                .disabled(!viewModel.controller.hasRecoveryRecord || viewModel.controller.isBusy || !viewModel.compatibility.result.canApply || viewModel.topUp.hasPendingSession)
                 Button { Task { await viewModel.applyLimitNow() } } label: {
                     Label(viewModel.requiresSystemSettingTakeover ? "인계·적용" : "적용", systemImage: "plus.circle")
                 }
@@ -317,7 +317,7 @@ struct BatteryPopover: View {
                 }
                 Slider(value: Binding(get: { Double(max(80, viewModel.policy.limit)) },
                                       set: { viewModel.setLimitAndApplySoon(Int($0)) }), in: 80...100, step: 5)
-                    .disabled(viewModel.compatibility.result.nativeSupported != true || viewModel.controller.isBusy || viewModel.topUp.hasPendingSession || viewModel.discharge.hasPendingSession)
+                    .disabled(viewModel.compatibility.result.nativeSupported != true || viewModel.controller.isBusy || viewModel.topUp.hasPendingSession)
                     .tint(.gray)
                     .accessibilityLabel("충전 상한 · 80–100%")
                 HStack {
@@ -432,7 +432,7 @@ struct BatteryPopover: View {
     }
     private var canApply: Bool {
         viewModel.compatibility.result.canApply && !viewModel.controller.isBusy &&
-        !viewModel.topUp.hasPendingSession && !viewModel.discharge.hasPendingSession &&
+        !viewModel.topUp.hasPendingSession &&
         [80, 85, 90, 95, 100].contains(viewModel.policy.limit)
     }
     private var surfaceColor: Color { colorScheme == .dark ? Color(white: 0.10) : Color(white: 0.95) }

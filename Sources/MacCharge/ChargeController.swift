@@ -46,7 +46,7 @@ final class ChargeController: ObservableObject {
                 guard !session.needsRecovery else { throw ChargeControlError.recoveryRequired }
                 guard configuration == session.expected else { throw ChargeControlError.externalChange }
                 isManaged = true
-                message = "설정 등록 확인 · 하드웨어 동작은 별도 검증"
+                message = Self.managedMessage(session.expected)
             } else {
                 isManaged = false
                 message = "Not Applied"
@@ -57,6 +57,12 @@ final class ChargeController: ObservableObject {
             errorMessage = error.localizedDescription
             message = "Not Applied · 상태 확인 실패"
         }
+    }
+
+    /// Charge stop at the registered limit is device-verified (build 20–24), so the
+    /// managed state states the limit rather than a pending-verification caveat.
+    static func managedMessage(_ configuration: NativeChargeConfiguration) -> String {
+        configuration.enabled ? "충전 제한 적용 중 · \(configuration.limit)%" : "충전 제한 없음 · 100%"
     }
 
     func apply(limit: Int, takeOverSystemSetting: Bool = false, mayApply: (() -> Bool)? = nil) async {
@@ -109,7 +115,7 @@ final class ChargeController: ObservableObject {
             policy.isEnabled = true
             policy.limit = limit
             preferences.save(policy)
-            message = "설정 등록 확인 · 하드웨어 동작은 별도 검증"
+            message = Self.managedMessage(expected)
         } catch {
             isManaged = false
             errorMessage = error is CancellationError ? "충전 설정 변경이 취소되었습니다. 복원 기록을 확인하세요." : error.localizedDescription

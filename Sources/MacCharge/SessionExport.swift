@@ -85,10 +85,6 @@ extension BatteryViewModel {
             "Native recovery record: \(controller.hasRecoveryRecord)",
             "Corrupt native recovery record: \(preferences.hasCorruptRecoveryRecord)",
             "Top Up: \(topUp.statusText)",
-            "Discharge: \(discharge.statusText)",
-            "Helper update required: \(discharge.requiresHelperUpdate)",
-            "Helper installation recovery pending: \(discharge.installationPending)",
-            "Automatic discharge preference: \(preferences.autoDischargeEnabled)",
             "Idle-sleep assertion active: \(sleepPrevention.isActive)",
             "Session samples in memory: \(telemetry.samples.count)",
             "",
@@ -96,7 +92,7 @@ extension BatteryViewModel {
         ]
         lines += details.map { "\($0.title): \($0.value)" }
         lines += ["", "Messages:"]
-        lines += [statusMessage, controller.errorMessage, topUp.errorMessage, discharge.errorMessage,
+        lines += [statusMessage, controller.errorMessage, topUp.errorMessage,
                   sleepPrevention.errorMessage].compactMap { $0 }
         lines += warnings
         lines += ["", "This report contains cached observations. Registered limits do not prove physical charge/discharge behavior."]

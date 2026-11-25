@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import Testing
-import MacChargeDischargeIPC
 @testable import MacCharge
 
 func sample(_ percent: Int = 80, adapter: Bool = true) -> BatterySnapshot {
@@ -239,7 +238,7 @@ func settle(_ condition: () -> Bool) async throws {
 @Test func monitorPreservesPreviousValueAndRecoversFromFailure() async throws {
     let source = FakeReader([.success(sample()), .failure(.unavailable), .success(sample(81))])
     let monitor = BatteryMonitor(reader: source, interval: 60, installPowerNotifications: false)
-    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: testPreferences(), compatibility: testCompatibility())
+    let model = BatteryViewModel(monitor: monitor, preferences: testPreferences(), compatibility: testCompatibility())
     monitor.start()
     try await settle { monitor.status == .current }
     monitor.refresh()
@@ -258,7 +257,7 @@ func settle(_ condition: () -> Bool) async throws {
 @Test func missingDataRendersNAAndNeverPolicyState() async throws {
     let source = FakeReader([.success(BatterySnapshot(timestamp: Date()))])
     let monitor = BatteryMonitor(reader: source, interval: 60, installPowerNotifications: false)
-    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: testPreferences(), compatibility: testCompatibility())
+    let model = BatteryViewModel(monitor: monitor, preferences: testPreferences(), compatibility: testCompatibility())
     monitor.start()
     try await settle { monitor.status == .current }
     for title in ["충전율", "현재 용량", "최대 충전 용량", "사이클 수", "배터리 온도", "배터리 건강 상태", "충전 완료까지"] {
@@ -276,7 +275,7 @@ func settle(_ condition: () -> Bool) async throws {
     let source = FakeReader([.success(draining), .success(holding)])
     let power = NotificationCenter()
     let monitor = BatteryMonitor(reader: source, interval: 60, powerCenter: power, installPowerNotifications: false)
-    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: testPreferences(), compatibility: testCompatibility())
+    let model = BatteryViewModel(monitor: monitor, preferences: testPreferences(), compatibility: testCompatibility())
     monitor.start()
     try await settle { monitor.snapshot?.percentage == 81 }
     #expect(model.actualStateText == "배터리 사용 중")
@@ -293,7 +292,7 @@ func settle(_ condition: () -> Bool) async throws {
     let source = FakeReader([.success(sample(80, adapter: false)), .success(sample(80, adapter: true)), .success(sample(79, adapter: false)), .success(sample(79, adapter: true))])
     let power = NotificationCenter()
     let monitor = BatteryMonitor(reader: source, interval: 60, powerCenter: power, installPowerNotifications: false)
-    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: testPreferences(), compatibility: testCompatibility())
+    let model = BatteryViewModel(monitor: monitor, preferences: testPreferences(), compatibility: testCompatibility())
     monitor.start()
     try await settle { monitor.status == .current }
     #expect(model.adapterText == "Disconnected")
@@ -462,16 +461,15 @@ actor SuspendedBatteryReader: BatteryReading {
     #expect(telemetry.resources.residentBytes != nil)
 }
 
-@Test @MainActor func optionalPopoverAndAutomaticDischargePreferencesPersistIndependently() {
+@Test @MainActor func optionalPopoverPreferencesPersistIndependently() {
     let name = "MacChargeTests.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: name)!
     defer { defaults.removePersistentDomain(forName: name) }
     let preferences = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
-    #expect(preferences.showPopoverPowerFlow && preferences.showPopoverBatteryStats && !preferences.autoDischargeEnabled)
+    #expect(preferences.showPopoverPowerFlow && preferences.showPopoverBatteryStats)
     preferences.setPopoverDisplay(powerFlow: false, batteryStats: true)
-    preferences.setAutoDischargeEnabled(true)
     let loaded = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
-    #expect(!loaded.showPopoverPowerFlow && loaded.showPopoverBatteryStats && loaded.autoDischargeEnabled)
+    #expect(!loaded.showPopoverPowerFlow && loaded.showPopoverBatteryStats)
     #expect(loaded.showBatteryPercentage && loaded.showMenuBarIcon)
 }
 
@@ -488,17 +486,6 @@ actor SuspendedBatteryReader: BatteryReading {
 @MainActor func testCompatibility() -> CompatibilityService {
     CompatibilityService(observeApplications: false, probe: { ChargeCompatibility(nativeSupported: true) })
 }
-@MainActor private final class UninstalledTestDischargeTransport: DischargeTransport {
-    var installed: Bool { false }
-    var onDisconnect: (() -> Void)?
-    func request(_ operation: DischargeOperation) async throws -> MacChargeDischargeIPC.DischargeReply {
-        throw DischargeClientError.unavailable
-    }
-    func disconnect() {}
-}
-@MainActor func testDischargeService() -> DischargeService {
-    DischargeService(transport: UninstalledTestDischargeTransport(), recovery: MemoryDischargeRecoveryStore())
-}
 
 @MainActor
 @Test func heatAlertFiresOncePerOverheatAndRearmsAfterCooling() async throws {
@@ -512,7 +499,7 @@ actor SuspendedBatteryReader: BatteryReading {
     let preferences = testPreferences()
     preferences.setTemperatureWarning(enabled: true, threshold: 40)
     var alerts: [Double] = []
-    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: preferences,
+    let model = BatteryViewModel(monitor: monitor, preferences: preferences,
         compatibility: testCompatibility(), controller: controller(FakeChargeBackend(), preferences: preferences),
         notifyHeat: { celsius, _ in alerts.append(celsius) })
     model.start()
@@ -533,7 +520,7 @@ actor SuspendedBatteryReader: BatteryReading {
     let monitor = BatteryMonitor(reader: FakeReader([.success(hot)]), interval: 60, installPowerNotifications: false)
     var alerts = 0
     let preferences = testPreferences()
-    let model = BatteryViewModel(discharge: testDischargeService(), monitor: monitor, preferences: preferences,
+    let model = BatteryViewModel(monitor: monitor, preferences: preferences,
         compatibility: testCompatibility(), controller: controller(FakeChargeBackend(), preferences: preferences),
         notifyHeat: { _, _ in alerts += 1 })
     model.start()

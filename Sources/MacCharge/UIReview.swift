@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import MacChargeDischargeIPC
 
 /// Renders this app's own views without changing the user's system appearance.
 @MainActor
@@ -21,8 +20,7 @@ enum UIReview {
             } catch { return ChargeCompatibility(diagnostics: [error.localizedDescription]) }
         })
         let controller = ChargeController(backend: backend, preferences: preferences, compatibility: { await compatibility.refresh() })
-        let discharge = DischargeService(transport: ReviewDischargeTransport(), recovery: ReviewRecovery())
-        let model = BatteryViewModel(discharge: discharge, monitor: monitor, preferences: preferences,
+        let model = BatteryViewModel(monitor: monitor, preferences: preferences,
             compatibility: compatibility, controller: controller)
         model.start()
         for _ in 0..<100 {
@@ -74,19 +72,4 @@ enum UIReview {
         guard let png = bitmap.representation(using: .png, properties: [:]) else { return }
         try png.write(to: url)
     }
-}
-
-
-/// Preview rendering cannot acquire a privileged connection or enable discharge.
-@MainActor private final class ReviewDischargeTransport: DischargeTransport {
-    var installed: Bool { false }
-    var onDisconnect: (() -> Void)?
-    func request(_ operation: DischargeOperation) async throws -> MacChargeDischargeIPC.DischargeReply {
-        throw DischargeClientError.unavailable
-    }
-    func disconnect() {}
-}
-@MainActor private final class ReviewRecovery: DischargeRecoveryStoring {
-    var pending: Bool { false }
-    func setPending(_ value: Bool) throws { if value { throw DischargeClientError.unavailable } }
 }

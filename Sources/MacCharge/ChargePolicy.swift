@@ -40,7 +40,6 @@ final class PreferencesService: ObservableObject {
     @Published private(set) var temperatureWarningEnabled: Bool
     @Published private(set) var temperatureWarningThreshold: Double
     @Published private(set) var keepAwakeUntilLimit: Bool
-    @Published private(set) var autoDischargeEnabled: Bool
     @Published private(set) var showPopoverPowerFlow: Bool
     @Published private(set) var showPopoverBatteryStats: Bool
 
@@ -51,7 +50,6 @@ final class PreferencesService: ObservableObject {
         self.defaults = defaults
         self.synchronizeDefaults = synchronize ?? { defaults.synchronize() }
         self.applyDockVisibility = applyDockVisibility
-        autoDischargeEnabled = defaults.bool(forKey: "autoDischargeEnabled")
         showPopoverPowerFlow = defaults.object(forKey: "showPopoverPowerFlow") == nil ? true : defaults.bool(forKey: "showPopoverPowerFlow")
         showPopoverBatteryStats = defaults.object(forKey: "showPopoverBatteryStats") == nil ? true : defaults.bool(forKey: "showPopoverBatteryStats")
         keepAwakeUntilLimit = defaults.bool(forKey: "keepAwakeUntilLimit")
@@ -69,11 +67,6 @@ final class PreferencesService: ObservableObject {
         temperatureWarningThreshold = min(50, max(30, threshold))
         defaults.set(enabled, forKey: "temperatureWarningEnabled")
         defaults.set(temperatureWarningThreshold, forKey: "temperatureWarningThreshold")
-    }
-    func setAutoDischargeEnabled(_ enabled: Bool) {
-        guard autoDischargeEnabled != enabled else { return }
-        autoDischargeEnabled = enabled
-        defaults.set(enabled, forKey: "autoDischargeEnabled")
     }
     func setPopoverDisplay(powerFlow: Bool, batteryStats: Bool) {
         guard showPopoverPowerFlow != powerFlow || showPopoverBatteryStats != batteryStats else { return }

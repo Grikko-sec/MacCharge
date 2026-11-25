@@ -48,7 +48,7 @@ pmset -g pslog
 | `read.decoded` | 상태 판단 완료, sample ID 포함 |
 | `snapshot.publish` | 메인 액터의 이전·다음 snapshot, sample ID 포함 |
 | `ui.status.enqueue`, `ui.status.receive` | 메뉴바 변경 전달 예약·메인 런루프 수신 |
-| `ui.status.applied` | 메뉴바 속성 적용 완료, sample ID 및 내부 방전 phase 포함 |
+| `ui.status.applied` | 메뉴바 속성 적용 완료, sample ID 포함 |
 | `ui.swiftui.update` | 표시 중인 대시보드·팝오버의 AppKit 계측 뷰 업데이트 |
 | `ui.appkit.draw` | 해당 계측 뷰의 AppKit draw 호출 |
 

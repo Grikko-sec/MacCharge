@@ -226,6 +226,7 @@ final class BatteryViewModel: ObservableObject {
     var actualStateText: String {
         // Only the hardware sample determines this label. Policy never overrides it.
         switch monitor.snapshot?.state ?? .unknown {
+        case _ where displaysCharging: "충전 중"
         case .charging: "충전 중"
         case .discharging: "방전 중"
         case .fullyCharged: "충전 완료"
@@ -242,6 +243,18 @@ final class BatteryViewModel: ObservableObject {
         guard let configuration = controller.configuration, configuration.enabled, configuration.limit < 100 else { return nil }
         return configuration.limit
     }
+    /// Charging as the stock macOS icon shows it. After attach the charger chip
+    /// waits ~60 s (56–60 s measured, ChargerData reason codes vary) although macOS
+    /// already intends to charge, so below the limit that window counts as charging.
+    var displaysCharging: Bool {
+        guard let sample = monitor.snapshot else { return false }
+        if sample.state == .charging { return true }
+        guard sample.state == .notCharging, sample.adapterConnected == true, !sample.isDrawingBatteryPower,
+              let attached = monitor.lastAdapterChange, let percent = sample.percentage,
+              (0..<Self.chargeStartWindow).contains(sample.timestamp.timeIntervalSince(attached)) else { return false }
+        return percent < (appliedLimit ?? 100)
+    }
+    static let chargeStartWindow: TimeInterval = 90
     /// What macOS will do next under the registered limit. Measured on this Mac:
     /// powerd re-reads the limit about once a minute, so after raising it charging
     /// resumes within ~1 minute (43s and ~60s observed), even 5% below the limit.

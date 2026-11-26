@@ -677,3 +677,37 @@ final class ControlTestClock {
     await controller.apply(limit: 100)
     #expect(controller.message == "충전 제한 없음 · 100%")
 }
+
+@MainActor
+@Test func chargerStartWindowShowsChargingOnlyBelowLimit() async throws {
+    let start = Date()
+    func reading(_ at: TimeInterval, _ percent: Int, _ state: ChargeState, adapter: Bool = true) -> BatterySnapshot {
+        BatterySnapshot(timestamp: start.addingTimeInterval(at), percentage: percent, state: state, adapterConnected: adapter)
+    }
+    let cases: [(BatterySnapshot, Bool, String)] = [
+        (reading(0, 77, .discharging, adapter: false), false, "방전 중"),
+        (reading(1, 77, .notCharging), true, "충전 중"),        // chip still holding after attach
+        (reading(60, 77, .notCharging), true, "충전 중"),
+        (reading(95, 77, .notCharging), false, "충전 중지"),    // window over: report what hardware does
+        (reading(96, 77, .charging), true, "충전 중"),
+        (reading(100, 85, .discharging, adapter: false), false, "방전 중"),
+        (reading(101, 85, .notCharging), false, "충전 중지"),   // at the limit macOS will not charge
+    ]
+    let backend = FakeChargeBackend()
+    let preferences = testPreferences()
+    let controller = controller(backend, preferences: preferences)
+    await controller.apply(limit: 85)
+    let power = NotificationCenter()
+    let monitor = BatteryMonitor(reader: FakeReader(cases.map { .success($0.0) }), interval: 60, powerCenter: power,
+                                 installPowerNotifications: false)
+    let model = BatteryViewModel(monitor: monitor, preferences: preferences,
+        compatibility: testCompatibility(), controller: controller)
+    model.start()
+    for (index, (snapshot, charging, text)) in cases.enumerated() {
+        if index > 0 { power.post(name: .batteryPowerSourceChanged, object: nil) }
+        try await settle { monitor.snapshot?.timestamp == snapshot.timestamp }
+        #expect(model.displaysCharging == charging, "case \(index)")
+        #expect(model.actualStateText == text, "case \(index)")
+    }
+    model.stop()
+}

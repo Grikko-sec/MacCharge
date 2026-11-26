@@ -143,14 +143,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard let button = statusItem?.button else { return }
         let presentation = StatusPresentation(title: model.preferences.showBatteryPercentage ? model.menuBarText : "",
             accessibility: model.menuBarText, percentage: model.monitor.snapshot?.percentage,
-            charging: model.monitor.snapshot?.state == .charging,
+            charging: model.displaysCharging,
             discharging: model.monitor.snapshot?.isDrawingBatteryPower == true, adapter: model.monitor.snapshot?.adapterConnected,
             showPercentage: model.preferences.showBatteryPercentage, actualState: model.actualStateText)
         guard lastStatusPresentation != presentation else { return }
         lastStatusPresentation = presentation
         button.title = model.preferences.showBatteryPercentage ? model.menuBarText : ""
         button.image = MenuBarBatteryIcon.make(percentage: model.monitor.snapshot?.percentage,
-                                              isCharging: model.monitor.snapshot?.state == .charging,
+                                              isCharging: model.displaysCharging,
                                               adapterConnected: model.monitor.snapshot?.adapterConnected,
                                               isDischarging: model.monitor.snapshot?.isDrawingBatteryPower == true)
         button.imagePosition = model.preferences.showBatteryPercentage ? .imageTrailing : .imageOnly

@@ -9,6 +9,12 @@ Scripts/package-app.sh
 Scripts/package-dmg.sh
 ```
 
+## 업데이트와 배포
+
+설치된 앱은 실행할 때와 6시간마다 [GitHub 최신 Release](https://github.com/Grikko-sec/MacCharge/releases/latest)를 확인합니다. 더 높은 빌드가 있으면 알림을 한 번 보내고 팝오버 아래에 ‘빌드 N 업데이트’ 버튼을 표시합니다. 누르면 `MacCharge.zip`을 내려받아 `MacCharge.zip.sha256` 체크섬, 앱 ID·빌드 번호, 코드 서명 무결성을 확인한 뒤 앱을 종료하고 교체·재실행합니다(교체 실패 시 이전 앱 복원). 팝오버의 ‘업데이트 확인’이나 앱 메뉴 ‘업데이트 확인…’으로 직접 확인할 수 있습니다.
+
+새 버전 배포: `Packaging/Info.plist`의 `CFBundleVersion`을 올리고 커밋한 뒤 `Scripts/release.sh "변경 내용"`을 실행합니다. 빌드·ZIP·체크섬·DMG를 만들고 `v<버전>-build<N>` Release로 올립니다.
+
 출력: `dist/MacCharge.app`, `dist/MacCharge-1.0.dmg`. 기본은 메뉴바 상주/Dock 숨김. Dock 표시는 일반 설정에서, 메뉴바 아이콘과 백분율은 메뉴바 설정에서 전환합니다. 첫 실행과 앱을 다시 열 때는 설정 창을 표시합니다. 이후 로그인 실행은 메뉴바에 상주합니다.
 
 대시보드에 잔량 게이지·상한/용량 비교·전원 흐름 시각화를 표시합니다. 확장 기능에서 Top Up(시험), 온도 알림, 목표 잔량까지 유휴 잠자기 방지를 사용할 수 있습니다. 지원/검증 범위는 [FEATURE_SUPPORT](Documentation/FEATURE_SUPPORT.md)에 기록합니다. Sailing 등 미검증 제어는 활성화하지 않습니다. 교정(Calibration)과 충전 차단형 과열 방지는 이 Mac에서 Helper 없이 구현할 수 없어 화면에서 제거했고, 과열은 온도 알림(macOS 알림)으로 알립니다.

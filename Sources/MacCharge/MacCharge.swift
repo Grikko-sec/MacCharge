@@ -85,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let model = BatteryViewModel()
         Self.model = model
         installMainMenu()
+        AppUpdater.shared.start()
         let hosting = NSHostingController(rootView: BatteryPopover(viewModel: model))
         hosting.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hosting
@@ -162,6 +163,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         button.setAccessibilityLabel("MacCharge \(model.menuBarText)")
         PowerTrace.record("ui.status.applied", PowerTrace.describe(model.monitor.snapshot))
     }
+    @objc private func checkForUpdates(_ sender: Any?) {
+        AppUpdater.shared.check(userInitiated: true)
+        if !popover.isShown { togglePopover(sender) }
+    }
     @objc private func togglePopover(_ sender: Any?) {
         guard let button = statusItem?.button else { return }
         if popover.isShown { popover.performClose(sender) }
@@ -185,6 +190,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let settings = NSMenuItem(title: "MacCharge 설정…", action: #selector(openPreferences(_:)), keyEquivalent: ",")
         settings.target = self
         appMenu.addItem(settings)
+        let update = NSMenuItem(title: "업데이트 확인…", action: #selector(checkForUpdates(_:)), keyEquivalent: "")
+        update.target = self
+        appMenu.addItem(update)
         appMenu.addItem(.separator())
         let quit = NSMenuItem(title: "MacCharge 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
@@ -245,6 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
 struct BatteryPopover: View {
     @ObservedObject var viewModel: BatteryViewModel
+    @ObservedObject var updater = AppUpdater.shared
     @State private var showDetails = false
     @FocusState private var limitFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
@@ -386,6 +395,22 @@ struct BatteryPopover: View {
                     Button(showDetails ? "상세 정보 접기" : "배터리 상세 정보") { showDetails.toggle() }
                 }
                 Spacer()
+                switch updater.phase {
+                case .available(let build):
+                    Button("빌드 \(build) 업데이트") { updater.install() }.foregroundStyle(.blue)
+                case .installing:
+                    ProgressView().controlSize(.small)
+                    Text("업데이트 중…")
+                case .checking:
+                    ProgressView().controlSize(.small)
+                    Text("확인 중…")
+                case .upToDate:
+                    Button("최신 버전 (빌드 \(updater.currentBuild))") { updater.check(userInitiated: true) }
+                case .failed(let message):
+                    Button("업데이트 실패 · 다시 시도") { updater.install() }.foregroundStyle(.red).help(message)
+                case .idle:
+                    Button("업데이트 확인") { updater.check(userInitiated: true) }
+                }
                 Button { viewModel.monitor.refresh() } label: { Image(systemName: "arrow.clockwise") }
                     .accessibilityLabel("배터리 새로 고침")
                 Button("MacCharge 종료") { NSApp.terminate(nil) }

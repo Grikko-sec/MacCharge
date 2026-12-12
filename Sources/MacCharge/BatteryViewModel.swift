@@ -261,7 +261,10 @@ final class BatteryViewModel: ObservableObject {
     var chargeBehaviorText: String? {
         guard let limit = appliedLimit, let sample = monitor.snapshot, let percent = sample.percentage else { return nil }
         if sample.adapterConnected == false { return "배터리 사용 중 · 연결하면 \(limit)%까지 충전" }
-        if sample.state == .charging { return "\(limit)%까지 충전 중" }
+        // Charging above the limit is macOS's periodic charge-to-full (calibration, measured
+        // after 21 days without a full charge); the native limit cannot stop it.
+        if sample.state == .charging { return percent > limit ? "macOS 보정 충전 중 · 100%까지" : "\(limit)%까지 충전 중" }
+        if sample.state == .fullyCharged { return "100% 충전 완료 · 이후 \(limit)%로 관리" }
         if sample.isDrawingBatteryPower { return percent > limit ? "상한 \(limit)%까지 배터리 사용 중" : "배터리 사용 중 · 외부 전원 연결됨" }
         if percent >= limit { return "상한 \(limit)% 도달 · 충전 중지" }
         return "곧 \(limit)%까지 충전 (최대 약 1분)"

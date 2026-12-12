@@ -82,7 +82,12 @@ enum BatteryDecoder {
         if unplugged { snapshot.adapterConnected = false }
         let charging = unplugged ? false : (power[kIOPSIsChargingKey] as? Bool) ?? (raw["IsCharging"] as? Bool)
         let full = (power[kIOPSIsChargedKey] as? Bool) ?? (raw["FullyCharged"] as? Bool)
-        if charging == true {
+        // At 100% macOS reports the trickle top-off as Charged ("충전 완료됨", measured);
+        // match it instead of showing charging for the last 20+ minutes.
+        let finishing = power[kIOPSIsFinishingChargeKey] as? Bool == true && snapshot.percentage == 100
+        if charging == true && finishing {
+            snapshot.state = .fullyCharged
+        } else if charging == true {
             snapshot.state = .charging
         } else if snapshot.adapterConnected == false && charging == false {
             snapshot.state = .discharging

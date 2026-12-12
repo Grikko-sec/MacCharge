@@ -618,6 +618,8 @@ final class ControlTestClock {
         (reading(85, .notCharging), "상한 85% 도달 · 충전 중지"),
         (reading(88, .notCharging, current: -1300), "상한 85%까지 배터리 사용 중"),
         (reading(83, .discharging, adapter: false, current: -900), "배터리 사용 중 · 연결하면 85%까지 충전"),
+        (reading(90, .charging, current: 3000), "macOS 보정 충전 중 · 100%까지"),
+        (reading(100, .fullyCharged, current: 500), "100% 충전 완료 · 이후 85%로 관리"),
     ]
     let backend = FakeChargeBackend()
     let preferences = testPreferences()

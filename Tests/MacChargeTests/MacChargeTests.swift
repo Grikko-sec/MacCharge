@@ -529,3 +529,15 @@ actor SuspendedBatteryReader: BatteryReading {
     #expect(alerts == 0)
     model.stop()
 }
+
+@Test func decoderTreatsTopOffAtFullAsChargedLikeMacOS() {
+    func decode(_ percent: Int, finishing: Bool) -> BatterySnapshot {
+        BatteryDecoder.decode(power: ["Current Capacity": percent, "Max Capacity": 100, "Power Source State": "AC Power",
+                                      "Is Charging": true, "Is Finishing Charge": finishing],
+                              registry: ["ExternalConnected": true, "IsCharging": true, "FullyCharged": false], timestamp: Date())
+    }
+    // Measured: 100%, Is Charging 1, Is Finishing Charge 1, ~500 mA while macOS shows "충전 완료됨".
+    #expect(decode(100, finishing: true).state == .fullyCharged)
+    #expect(decode(99, finishing: true).state == .charging)
+    #expect(decode(100, finishing: false).state == .charging)
+}

@@ -573,4 +573,12 @@ AlDente 수준으로 개선하고 디버깅까지 할 것.
   나와 미검출. 16777216은 충전 중에도 나와 상한 신호로 쓸 수 없음 → 폐기.
 - 최종: 연결 후 90초 이내·상한 미만·notCharging·배터리 미사용이면 displaysCharging.
   메뉴바 아이콘·툴팁·상태 문구에 적용. 80%=상한에서 연결 시 오표시 없음 실기기 확인.
+[25. 빌드 27 — macOS 보정 충전·마무리 충전 표시 (2026-12-12 19:28~20:30 KST)]
+- 증상: 상한 80%인데 89%까지 충전. 100% 후 macOS '충전 완료됨' vs MacCharge '충전 중'.
+- 원인: powerd 주기 완충(마지막 완충 21일 경과 → charge to full override). 네이티브
+  상한보다 우선하며 앱 오류 아님. 100% 표시 후 IOPS Is Charging=1·Is Finishing Charge=1,
+  전류 수백 mA로 감소하는 동안 macOS UI는 완료로 표시.
+- 수정: 디코더가 100%+Is Finishing Charge를 fullyCharged로 해석. 다음 동작 문구에
+  상한 초과 충전 시 'macOS 보정 충전 중 · 100%까지', 완충 시 '100% 충전 완료 · 이후 N%로 관리'.
+- 빌드 복사본 dist/MacCharge.app은 설치 후 등록 해제·삭제(앱 검색 중복 방지).
 

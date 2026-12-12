@@ -5,7 +5,7 @@ let package = Package(
     name: "MacCharge",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "MacCharge", resources: [.copy("Resources/MenuBarIcons")], swiftSettings: [
+        .executableTarget(name: "MacCharge", swiftSettings: [
             .enableUpcomingFeature("ApproachableConcurrency")
         ]),
         .executableTarget(name: "MacChargePower", linkerSettings: [.linkedFramework("Foundation")]),

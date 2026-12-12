@@ -1,12 +1,10 @@
-# Menu bar reference artwork
+# Menu bar icons
 
-At the user's request, resources are read from the locally installed AlDente Pro 1.39.3 Assets.car. Neither AlDente nor its settings/updater is changed.
+Since build 28 the three menu-bar icons are drawn in code by `Sources/MacCharge/MenuBarBatteryIcon.swift`. No image files and no third-party artwork are bundled.
 
-`Scripts/import-menu-icons.swift` performs a manual read-only import; builds do not depend on AlDente. It composes the actual menu-bar layers rather than the `aldente_style` settings preview:
+- Shell: a 45×24 px rounded battery outline (2 px stroke, 60% ink) with a half-round tip, in a 55×32 px canvas shown at 27.5×16 pt as an AppKit template.
+- Charging: Apple SF Symbol `powerplug.fill` laid flat inside the shell, followed by a plus.
+- Holding (AC attached, not charging): the same plug followed by two pause bars.
+- Discharging: a single minus bar.
 
-- Original `macOS_battery_bg` shell and `macOS_battery_tip`.
-- Original `aldente_battery_pause`, `charging`, or `unplugged` glyph with its corresponding clearance mask, retaining the original spacing.
-- Shell opacity raised one step (60% at its straight edge) and foreground glyph opacity retained. Interior remains transparent with no capacity fill.
-- Three PNGs bundled in MacCharge, 55×32px, displayed at 27.5×16pt as AppKit templates. The optional percentage text reports actual charge separately.
-
-The imported artwork is third-party artwork, not original MacCharge design. The blue M application icon remains separately generated. Source and ownership must remain identified when sharing artifacts.
+Earlier builds (up to 27) bundled three PNGs imported from a locally installed AlDente Pro. Those files, their import script and the resource bundle were removed in build 28 so the project can be published without third-party artwork. SF Symbols are used under Apple's terms for apps on Apple platforms.

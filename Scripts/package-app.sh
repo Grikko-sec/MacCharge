@@ -15,7 +15,6 @@ cp "$MACCHARGE_BIN_DIR/MacChargeSMCProbe" "$MACCHARGE_APP/Contents/Helpers/MacCh
 mkdir -p "$MACCHARGE_APP/Contents/Resources/Notices"
 cp Documentation/MENU_ICON_ASSETS.md "$MACCHARGE_APP/Contents/Resources/Notices/"
 cp Sources/MacChargeSMCProbe/LICENSE.reference "$MACCHARGE_APP/Contents/Resources/Notices/SMC-MIT.txt"
-ditto "$MACCHARGE_BIN_DIR/MacCharge_MacCharge.bundle" "$MACCHARGE_APP/Contents/Resources/MacCharge_MacCharge.bundle"
 cp Packaging/Info.plist "$MACCHARGE_APP/Contents/Info.plist"
 cp Packaging/Icons/AppIcon.icns "$MACCHARGE_APP/Contents/Resources/AppIcon.icns"
 codesign --force --sign - --options runtime --identifier com.maccharge.power "$MACCHARGE_APP/Contents/Helpers/MacChargePower"

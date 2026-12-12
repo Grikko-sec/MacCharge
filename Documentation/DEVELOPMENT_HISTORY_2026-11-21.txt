@@ -594,3 +594,4 @@ AlDente 수준으로 개선하고 디버깅까지 할 것.
   설치(체크섬·앱 ID·빌드·codesign 확인 → 종료 후 교체·실패 시 복원·재실행).
   Scripts/release.sh로 ZIP·sha256·DMG Release 배포. 빌드29는 Release ZIP으로 설치.
 - 빌드30: 앱 내 업데이트 실기기 시험용 Release(29 → 30).
+- 빌드31: 설정 > 기타에 업데이트 카드(현재 빌드·업데이트 확인·설치 버튼) 추가.

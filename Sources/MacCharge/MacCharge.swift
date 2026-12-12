@@ -516,6 +516,7 @@ enum PreferencesSection: String, CaseIterable {
 
 struct PreferencesWindow: View {
     @ObservedObject var viewModel: BatteryViewModel
+    @ObservedObject var updater = AppUpdater.shared
     @State private var section: PreferencesSection
     @FocusState private var focusedSection: PreferencesSection?
     @Environment(\.colorScheme) private var colorScheme
@@ -657,6 +658,25 @@ struct PreferencesWindow: View {
                 ReferenceCard {
                     Text("앱에 접근할 수 있도록 Dock 또는 메뉴바 아이콘 하나는 표시합니다. 설정은 자동 저장되며, 모양은 시스템 라이트·다크 모드를 따릅니다.")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                ReferenceCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("업데이트", systemImage: "arrow.down.circle").fontWeight(.semibold)
+                        Text("현재 빌드 \(updater.currentBuild) · GitHub Release를 실행할 때와 6시간마다 확인합니다.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        HStack {
+                            Button("업데이트 확인") { updater.check(userInitiated: true) }
+                                .disabled(updater.phase == .checking || updater.phase == .installing)
+                            switch updater.phase {
+                            case .checking: ProgressView().controlSize(.small); Text("확인 중…").font(.caption)
+                            case .upToDate: Text("최신 버전입니다.").font(.caption).foregroundStyle(.secondary)
+                            case .available(let build): Button("빌드 \(build) 설치 후 다시 실행") { updater.install() }
+                            case .installing: ProgressView().controlSize(.small); Text("업데이트 중…").font(.caption)
+                            case .failed(let message): Text(message).font(.caption).foregroundStyle(.red)
+                            case .idle: EmptyView()
+                            }
+                        }
+                    }
                 }
                 ReferenceCard {
                     VStack(alignment: .leading, spacing: 10) {

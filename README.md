@@ -11,7 +11,7 @@ Scripts/package-dmg.sh
 
 ## 업데이트와 배포
 
-설치된 앱은 실행할 때와 6시간마다 [GitHub 최신 Release](https://github.com/Grikko-sec/MacCharge/releases/latest)를 확인합니다. 더 높은 빌드가 있으면 알림을 한 번 보내고 팝오버 아래에 ‘빌드 N 업데이트’ 버튼을 표시합니다. 누르면 `MacCharge.zip`을 내려받아 `MacCharge.zip.sha256` 체크섬, 앱 ID·빌드 번호, 코드 서명 무결성을 확인한 뒤 앱을 종료하고 교체·재실행합니다(교체 실패 시 이전 앱 복원). 팝오버의 ‘업데이트 확인’이나 앱 메뉴 ‘업데이트 확인…’으로 직접 확인할 수 있습니다.
+설치된 앱은 실행할 때와 6시간마다 [GitHub 최신 Release](https://github.com/Grikko-sec/MacCharge/releases/latest)를 확인합니다. 더 높은 빌드가 있으면 알림을 한 번 보내고 팝오버 아래에 ‘빌드 N 업데이트’ 버튼을 표시합니다. 누르면 `MacCharge.zip`을 내려받아 `MacCharge.zip.sha256` 체크섬, 앱 ID·빌드 번호, 코드 서명 무결성을 확인한 뒤 앱을 종료하고 교체·재실행합니다(교체 실패 시 이전 앱 복원). 팝오버의 ‘업데이트 확인’, 설정 > 기타의 업데이트 카드, 앱 메뉴 ‘업데이트 확인…’으로 직접 확인할 수 있습니다.
 
 새 버전 배포: `Packaging/Info.plist`의 `CFBundleVersion`을 올리고 커밋한 뒤 `Scripts/release.sh "변경 내용"`을 실행합니다. 빌드·ZIP·체크섬·DMG를 만들고 `v<버전>-build<N>` Release로 올립니다.
 

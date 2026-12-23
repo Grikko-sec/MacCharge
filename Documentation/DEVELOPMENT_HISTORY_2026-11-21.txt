@@ -595,3 +595,33 @@ AlDente 수준으로 개선하고 디버깅까지 할 것.
   Scripts/release.sh로 ZIP·sha256·DMG Release 배포. 빌드29는 Release ZIP으로 설치.
 - 빌드30: 앱 내 업데이트 실기기 시험용 Release(29 → 30).
 - 빌드31: 설정 > 기타에 업데이트 카드(현재 빌드·업데이트 확인·설치 버튼) 추가.
+
+[27. 빌드 32 — 테스트·소스·보안 점검 (2026-12-23 KST, macOS 27.3)]
+- 테스트 부산물: 테스트가 만든 UserDefaults 도메인이 ~/Library/Preferences에 1,726개
+  누적(MacChargeTests.*, 삭제된 방전 테스트 marker, MacCharge.UIReview.*). 도메인을
+  지워도 cfprefsd가 프로세스 종료 3~10초 뒤 빈 plist를 다시 써서 종료 시 삭제가 실패함.
+  → 테스트·UIReview 설정을 실행별 임시 폴더의 파일 경로 도메인으로 저장하고 종료 시
+  폴더 삭제. 누적분 삭제. 3회 연속 실행 후 15초 대기해도 잔여 0개.
+- 업데이트 교체 스크립트 결함: 현재 앱을 옆으로 옮기는(mv) 단계가 실패하면 복원 분기가
+  현재 앱을 rm -rf로 지우고 복원할 사본도 없음(임시 폴더 재현: Contents 삭제됨).
+  → 옮기기 성공 시에만 복사·복원, 실패하면 기존 앱 그대로 재실행. 종료 전에 .app 경로와
+  상위 폴더 쓰기 권한을 확인해 불가하면 종료하지 않고 안내. 이전 업데이트 작업 폴더는
+  다음 실행 시 삭제. 교체 성공·옮기기 실패·복사 실패 3가지를 실제 스크립트로 시험(테스트 추가).
+- 설정 > 기타 '설정 복원 및 제거 준비'에서 삭제된 자동 방전·방전 Helper 문구 제거.
+- 점검 결과 이상 없음: MacChargePower 인자·ABI 검증, 외부 명령 시간 제한, 단일 실행 잠금,
+  Release 자산 호스트·경로 고정, 공개 저장소 기록(개인 경로·이메일·토큰 0건), 실행 중
+  빌드31 1일 11시간 RSS 60MB·누적 CPU 48초·크래시 없음, 상한 80% 유지.
+- 남은 위험: 업데이트 진위는 GitHub 계정 보안에만 의존(체크섬은 같은 Release에서 받음,
+  ad-hoc 서명은 무결성만 확인). 개선안은 EdDSA 서명 또는 Developer ID 서명·공증.
+- 추가 기능(같은 빌드 32):
+  1) 업데이트 배포 서명: Scripts/sign-update.swift(키체인 com.maccharge.release-signing의
+     Ed25519 키, 비밀 값은 파이프로만 전달). release.sh가 .sig 업로드, 키체인 키와 앱 내장 공개 키
+     불일치 시 중단. 앱은 .sig 없는 Release 거부, 서명 불일치 시 설치 안 함.
+  2) macOS 보정 충전: notify 상태 chargingtofulloverride(현재 0) + 상한 초과 충전 → 팝오버 문구,
+     충전 아이콘 기준 100%, 요청당 알림 1회. 요청 중 값은 다음 보정 충전(2027-01 초 예상) 때 확인.
+  3) 잠자기를 막는 항목: IOPMCopyAssertionsByProcess, 설정 > 수면 행동 카드.
+  4) 배터리 건강 추이: 하루 1회 기록(900일), 배터리 상세 상단 그래프(Swift Charts).
+  5) Release 설명: 업데이트 버튼 도움말, 설정 > 기타 카드.
+  6) 단축어 '충전 상한 설정'(App Intents): SwiftPM은 메타데이터를 만들지 않아 package-app.sh가
+     -emit-const-values 컴파일 후 Xcode appintentsmetadataprocessor로 Metadata.appintents 생성.
+  Apple Developer ID 서명·공증(연 $99)은 사용자 결정으로 제외.

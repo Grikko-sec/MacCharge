@@ -23,6 +23,7 @@ extension PreferencesWindow {
                     HStack { Text("마지막 잠자기 복귀"); Spacer(); Text(viewModel.monitor.lastWake?.formatted(date: .omitted, time: .standard) ?? "N/A") }
                         .font(.caption)
                 }
+                SleepBlockersCard()
                 if let error = viewModel.sleepPrevention.errorMessage { Text(error).font(.caption).foregroundStyle(.orange) }
             }.padding(20).padding(.top, 12).font(.system(size: 13)).toggleStyle(ChargeSwitchStyle())
         }

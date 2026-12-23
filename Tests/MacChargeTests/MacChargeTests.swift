@@ -12,7 +12,7 @@ func sample(_ percent: Int = 80, adapter: Bool = true) -> BatterySnapshot {
 // Unit fixtures model successful persistence explicitly; they never require
 // access to the user's Library/Preferences from the managed test sandbox.
 func testPreferences() -> PreferencesService {
-    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let defaults = isolatedDefaults()
     return PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
 }
 
@@ -165,7 +165,7 @@ func testPreferences() -> PreferencesService {
 
 @MainActor
 @Test func visibilityPersistenceAndReachability() {
-    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let defaults = isolatedDefaults()
     let preferences = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
     #expect(!preferences.showDockIcon && preferences.showMenuBarIcon)
     #expect(!preferences.setVisibility(dock: false, menuBar: false))
@@ -177,7 +177,7 @@ func testPreferences() -> PreferencesService {
 
 @MainActor
 @Test func preferenceMigrationAndLimitPersistence() {
-    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let defaults = isolatedDefaults()
     defaults.set(20, forKey: "chargeLimit")
     defaults.set("Sailing", forKey: "requestedChargeState")
     let preferences = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
@@ -309,7 +309,7 @@ func settle(_ condition: () -> Bool) async throws {
 
 @MainActor
 @Test func batteryPercentageCheckboxPersistsIndependentlyOfIconVisibility() {
-    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let defaults = isolatedDefaults()
     let preferences = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
     #expect(preferences.showBatteryPercentage)
     preferences.setShowBatteryPercentage(false)
@@ -462,9 +462,7 @@ actor SuspendedBatteryReader: BatteryReading {
 }
 
 @Test @MainActor func optionalPopoverPreferencesPersistIndependently() {
-    let name = "MacChargeTests.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: name)!
-    defer { defaults.removePersistentDomain(forName: name) }
+    let defaults = isolatedDefaults()
     let preferences = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
     #expect(preferences.showPopoverPowerFlow && preferences.showPopoverBatteryStats)
     preferences.setPopoverDisplay(powerFlow: false, batteryStats: true)
@@ -540,4 +538,63 @@ actor SuspendedBatteryReader: BatteryReading {
     #expect(decode(100, finishing: true).state == .fullyCharged)
     #expect(decode(99, finishing: true).state == .charging)
     #expect(decode(100, finishing: false).state == .charging)
+}
+
+@Test func sleepBlockersListOnlyWhatKeepsTheMacAwake() {
+    let raw: [NSNumber: [[String: Any]]] = [
+        553: [["AssertType": "PreventUserIdleSystemSleep", "AssertName": "Powerd - Prevent sleep while display is on",
+               "Process Name": "powerd", "GlobalUniqueID": NSNumber(value: 1)],
+              ["AssertType": "UserIsActive", "AssertName": "lidopen", "Process Name": "powerd"]],
+        737: [["AssertType": "PreventUserIdleSystemSleep", "AssertName": "com.apple.audio.context.preventuseridlesleep",
+               "Process Name": "coreaudiod", "AssertionOnBehalfOfPID": NSNumber(value: 1262),
+               "ResourcesUsed": ["audio-out", "AppleUSBAudioEngine:KT_USB_AUDIO"], "GlobalUniqueID": NSNumber(value: 2)]],
+        900: [["AssertType": "PreventSystemSleep", "AssertName": "Exporting photos", "GlobalUniqueID": NSNumber(value: 3)],
+              ["AssertType": "PreventUserIdleDisplaySleep", "AssertName": "Video", "Process Name": "Player"]],
+    ]
+    let names: [Int32: String] = [1262: "Music", 900: "Lightroom"]
+    let blockers = SleepBlockers.decode(raw, name: { names[$0] })
+    #expect(blockers.map(\.process) == ["Lightroom", "Music · coreaudiod"])
+    #expect(blockers.map(\.reason) == ["Exporting photos", "오디오 출력"])
+}
+
+@Test func batteryHealthLogKeepsOneRecordPerDay() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Asia/Seoul")!
+    let morning = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 9)))
+    func reading(_ date: Date, _ maximum: Int?, cycles: Int = 182) -> BatterySnapshot {
+        var value = BatterySnapshot(timestamp: date, percentage: 80)
+        value.maximumCapacityMAh = maximum; value.designCapacityMAh = 8579; value.cycleCount = cycles
+        return value
+    }
+    let first = try #require(BatteryHealthLog.adding(reading(morning, 8468), to: [], calendar: calendar))
+    #expect(first.count == 1)
+    #expect(abs(first[0].healthPercentage - 98.706) < 0.01)
+    // Same reading later that day: nothing to save. A new value that day replaces it.
+    #expect(BatteryHealthLog.adding(reading(morning.addingTimeInterval(3600), 8468), to: first, calendar: calendar) == nil)
+    let replaced = try #require(BatteryHealthLog.adding(reading(morning.addingTimeInterval(7200), 8460), to: first, calendar: calendar))
+    #expect(replaced.count == 1 && replaced[0].maximumCapacityMAh == 8460)
+    let nextDay = try #require(BatteryHealthLog.adding(reading(morning.addingTimeInterval(86_400), 8455, cycles: 183), to: replaced, calendar: calendar))
+    #expect(nextDay.map(\.cycleCount) == [182, 183])
+    // Missing capacity or an earlier day never changes the history.
+    #expect(BatteryHealthLog.adding(reading(morning, nil), to: nextDay, calendar: calendar) == nil)
+    #expect(BatteryHealthLog.adding(reading(morning.addingTimeInterval(-86_400), 8500), to: nextDay, calendar: calendar) == nil)
+    // Capped at the oldest end.
+    let full = (0..<BatteryHealthLog.capacity).map {
+        BatteryHealthRecord(day: morning.addingTimeInterval(Double($0 - 2000) * 86_400), maximumCapacityMAh: 8500, designCapacityMAh: 8579, cycleCount: $0)
+    }
+    let capped = try #require(BatteryHealthLog.adding(reading(morning, 8468), to: full, calendar: calendar))
+    #expect(capped.count == BatteryHealthLog.capacity && capped.first?.cycleCount == 1)
+}
+
+@MainActor
+@Test func batteryHealthHistoryPersistsAcrossLaunches() async throws {
+    let preferences = testPreferences()
+    var value = sample(80, adapter: true); value.maximumCapacityMAh = 8468; value.designCapacityMAh = 8579; value.cycleCount = 182
+    let monitor = BatteryMonitor(reader: FakeReader([.success(value)]), interval: 60, installPowerNotifications: false)
+    let model = BatteryViewModel(monitor: monitor, preferences: preferences,
+        compatibility: testCompatibility(), controller: controller(FakeChargeBackend(), preferences: preferences))
+    model.start()
+    try await settle { model.healthHistory.count == 1 }
+    model.stop()
+    #expect(preferences.batteryHealthHistory == model.healthHistory)
 }

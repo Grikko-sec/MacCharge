@@ -18,6 +18,7 @@ enum MacChargeEntry {
                 print("Adapter: \(snapshot.adapterConnected.map(String.init) ?? "N/A")")
                 print("Capacity mAh: \(snapshot.currentCapacityMAh.map(String.init) ?? "N/A") / \(snapshot.maximumCapacityMAh.map(String.init) ?? "N/A") | design \(snapshot.designCapacityMAh.map(String.init) ?? "N/A")")
                 print("Cycles: \(snapshot.cycleCount.map(String.init) ?? "N/A") | temperature: \(snapshot.temperatureCelsius.map { String($0) } ?? "N/A")")
+                print("Calibration request: \(snapshot.calibrationRequested.map(String.init) ?? "N/A")")
                 let service = CompatibilityService()
                 let result = await service.refresh()
                 print("Compatibility: \(result.summary)")
@@ -398,6 +399,7 @@ struct BatteryPopover: View {
                 switch updater.phase {
                 case .available(let build):
                     Button("빌드 \(build) 업데이트") { updater.install() }.foregroundStyle(.blue)
+                        .help(updater.releaseNotes.isEmpty ? "설치 후 다시 실행합니다." : updater.releaseNotes)
                 case .installing:
                     ProgressView().controlSize(.small)
                     Text("업데이트 중…")
@@ -676,12 +678,16 @@ struct PreferencesWindow: View {
                             case .idle: EmptyView()
                             }
                         }
+                        if case .available = updater.phase, !updater.releaseNotes.isEmpty {
+                            Text(updater.releaseNotes).font(.caption).textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
                 ReferenceCard {
                     VStack(alignment: .leading, spacing: 10) {
                         Label("설정 복원 및 제거 준비", systemImage: "arrow.uturn.backward.circle").fontWeight(.semibold)
-                        Text("자동 방전과 잠자기 방지를 끄고, MacCharge가 저장한 원래 충전 설정으로 복원한 뒤 로그인 실행을 해제합니다. 앱이나 Helper 파일은 삭제하지 않습니다.")
+                        Text("잠자기 방지를 끄고, MacCharge가 저장한 원래 충전 설정으로 복원한 뒤 로그인 실행을 해제합니다. 앱 파일은 삭제하지 않습니다.")
                             .font(.caption).foregroundStyle(.secondary)
                         HStack {
                             Button("충전 설정 복원 및 제거 준비") { Task { await viewModel.restoreForRemoval() } }
@@ -689,8 +695,6 @@ struct PreferencesWindow: View {
                             if viewModel.isPreparingRemoval { ProgressView().controlSize(.small) }
                         }
                         if let message = viewModel.removalMessage { Text(message).font(.caption).textSelection(.enabled) }
-                        Text("설치된 방전 Helper의 제거 절차는 충전 제어의 ‘설치·복원 안내’에서 확인하세요.")
-                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }.font(.system(size: 13)).toggleStyle(ChargeSwitchStyle()).tint(.blue).padding(20).padding(.top, 12)
@@ -699,6 +703,7 @@ struct PreferencesWindow: View {
     private var features: some View { ChargeFeaturesView(viewModel: viewModel) }
     private var details: some View {
         Form {
+            BatteryHealthSection(records: viewModel.healthHistory)
             if viewModel.isStale { Text("이전 성공 값입니다. 현재 상태와 다를 수 있습니다.").foregroundStyle(.orange) }
             ForEach(viewModel.details) { LabeledContent($0.title, value: $0.value) }
         }.formStyle(.grouped)

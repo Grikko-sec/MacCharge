@@ -99,7 +99,7 @@ func managedTopUpFixture() async -> (FakeChargeBackend, PreferencesService, Char
 
 @MainActor
 @Test func temperatureWarningPersistsAndRequiresFreshMeasuredTemperature() async throws {
-    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let defaults = isolatedDefaults()
     let preferences = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
     preferences.setTemperatureWarning(enabled: true, threshold: 42)
     let restored = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
@@ -139,7 +139,7 @@ func managedTopUpFixture() async -> (FakeChargeBackend, PreferencesService, Char
 @MainActor
 @Test func corruptedTopUpBlocksOrdinaryChangesUntilOriginalSettingsRestored() async throws {
     let (backend, preferences, _, _) = await managedTopUpFixture()
-    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let defaults = isolatedDefaults()
     let record = try #require(preferences.controlSession)
     defaults.set(try JSONEncoder().encode(record), forKey: "chargeControlSession")
     defaults.set(Data("invalid".utf8), forKey: "topUpSession")
@@ -295,7 +295,7 @@ private actor SuspendedTopUpBackend: ChargeControlling {
 }
 
 @Test @MainActor func failedTopUpIntentPersistenceDoesNotDisturbManagedBaseLimit() async {
-    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let defaults = isolatedDefaults()
     let preferences = PreferencesService(defaults: defaults,
         synchronize: { defaults.object(forKey: "topUpSession") == nil }, applyDockVisibility: { _ in })
     let backend = FakeChargeBackend()
@@ -309,7 +309,7 @@ private actor SuspendedTopUpBackend: ChargeControlling {
 }
 
 @Test @MainActor func failedTopUpClearRetainsSessionUntilAcknowledgedRetry() async {
-    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let defaults = isolatedDefaults()
     var rejectClear = false
     let preferences = PreferencesService(defaults: defaults,
         synchronize: { !(rejectClear && defaults.object(forKey: "topUpSession") == nil) }, applyDockVisibility: { _ in })

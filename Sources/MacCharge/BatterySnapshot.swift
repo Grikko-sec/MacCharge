@@ -34,6 +34,8 @@ struct BatterySnapshot: Equatable, Sendable {
     var adapterMaxCurrentMA: Int?
     var adapterNominalVoltageMV: Int?
     var adapterRatedWatts: Int?
+    /// powerd's periodic charge-to-full (calibration) request; nil when unreadable.
+    var calibrationRequested: Bool?
     /// Optional registry access can fail while IOPowerSources remains usable.
     var warnings: [String] = []
     /// Diagnostic causes for this sample; several callbacks may share one read.

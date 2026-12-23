@@ -195,7 +195,7 @@ func controller(_ backend: FakeChargeBackend, preferences: PreferencesService? =
 
 @MainActor
 @Test func corruptRecoveryRecordBlocksControl() async {
-    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let defaults = isolatedDefaults()
     defaults.set(Data("broken record".utf8), forKey: "chargeControlSession")
     let preferences = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
     let backend = FakeChargeBackend()
@@ -249,7 +249,7 @@ func controller(_ backend: FakeChargeBackend, preferences: PreferencesService? =
     var records: [Any] = try invalid.map { try JSONEncoder().encode($0) }
     records.append("not data")
     for record in records {
-        let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+        let defaults = isolatedDefaults()
         defaults.set(record, forKey: "chargeControlSession")
         let preferences = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
         let backend = FakeChargeBackend()
@@ -394,7 +394,7 @@ final class ControlTestClock {
 }
 
 @MainActor @Test func failedRecoveryPersistencePreventsNativeWrite() async {
-    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let defaults = isolatedDefaults()
     let preferences = PreferencesService(defaults: defaults, synchronize: { false }, applyDockVisibility: { _ in })
     let backend = FakeChargeBackend()
     let service = controller(backend, preferences: preferences)
@@ -405,7 +405,7 @@ final class ControlTestClock {
 }
 
 @MainActor @Test func failedRecoveryClearRetainsRecordAndRetryAvoidsRedundantHardwareWrite() async {
-    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let defaults = isolatedDefaults()
     var canSynchronize = true
     let preferences = PreferencesService(defaults: defaults, synchronize: { canSynchronize }, applyDockVisibility: { _ in })
     let backend = FakeChargeBackend()
@@ -478,7 +478,7 @@ final class ControlTestClock {
 }
 
 @MainActor @Test func failedJournalUndoAfterCancellationKeepsRecoverablePreviousValue() async {
-    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let defaults = isolatedDefaults()
     var canSynchronize = true
     let preferences = PreferencesService(defaults: defaults, synchronize: { canSynchronize }, applyDockVisibility: { _ in })
     let backend = FakeChargeBackend()
@@ -516,7 +516,7 @@ final class ControlTestClock {
 @MainActor
 @Test func osUpdateNotifiesOncePerVersionAndClearsWhenResolvedWithoutWriting() async throws {
     let backend = FakeChargeBackend()
-    let defaults = UserDefaults(suiteName: "MacChargeTests.\(UUID().uuidString)")!
+    let defaults = isolatedDefaults()
     let preferences = PreferencesService(defaults: defaults, synchronize: { true }, applyDockVisibility: { _ in })
     let controller = controller(backend, preferences: preferences)
     await controller.apply(limit: 80)
@@ -712,4 +712,81 @@ final class ControlTestClock {
         #expect(model.actualStateText == text, "case \(index)")
     }
     model.stop()
+}
+
+@MainActor
+@Test func calibrationRequestOverridesTheLimitTextAndAlertsOnce() async throws {
+    let start = Date()
+    func reading(_ at: TimeInterval, _ percent: Int, _ state: ChargeState, calibration: Bool?) -> BatterySnapshot {
+        var value = BatterySnapshot(timestamp: start.addingTimeInterval(at), percentage: percent, state: state, adapterConnected: true)
+        value.calibrationRequested = calibration
+        return value
+    }
+    // (sample, behavior text, shows charging, calibrating)
+    let cases: [(BatterySnapshot, String, Bool, Bool)] = [
+        (reading(0, 85, .notCharging, calibration: false), "상한 85% 도달 · 충전 중지", false, false),
+        (reading(1, 85, .notCharging, calibration: true), "곧 100%까지 macOS 보정 충전 (최대 약 1분)", false, true),
+        (reading(60, 85, .charging, calibration: true), "macOS 보정 충전 중 · 100%까지", true, true),
+        (reading(70, 92, .charging, calibration: true), "macOS 보정 충전 중 · 100%까지", true, true),
+        (reading(80, 100, .fullyCharged, calibration: true), "100% 충전 완료 · 이후 85%로 관리", false, false),
+        (reading(90, 100, .fullyCharged, calibration: false), "100% 충전 완료 · 이후 85%로 관리", false, false),
+        (reading(95, 85, .notCharging, calibration: true), "곧 100%까지 macOS 보정 충전 (최대 약 1분)", false, true),
+        // Without the signal, charging at the limit is the normal limit charge.
+        (reading(99, 84, .charging, calibration: nil), "85%까지 충전 중", true, false),
+    ]
+    let backend = FakeChargeBackend()
+    let preferences = testPreferences()
+    let controller = controller(backend, preferences: preferences)
+    await controller.apply(limit: 85)
+    let power = NotificationCenter()
+    let monitor = BatteryMonitor(reader: FakeReader(cases.map { .success($0.0) }), interval: 60, powerCenter: power,
+                                 installPowerNotifications: false)
+    var alerts: [Int] = []
+    let model = BatteryViewModel(monitor: monitor, preferences: preferences,
+        compatibility: testCompatibility(), controller: controller, notifyCalibration: { alerts.append($0) })
+    model.start()
+    for (index, (snapshot, text, charging, calibrating)) in cases.enumerated() {
+        if index > 0 { power.post(name: .batteryPowerSourceChanged, object: nil) }
+        try await settle { monitor.snapshot?.timestamp == snapshot.timestamp }
+        #expect(model.chargeBehaviorText == text, "case \(index)")
+        #expect(model.displaysCharging == charging, "case \(index)")
+        #expect(model.isCalibrating == calibrating, "case \(index)")
+    }
+    // One alert per request: re-armed only after powerd cleared it (case 5).
+    #expect(alerts == [85, 85])
+    model.stop()
+}
+
+@MainActor
+@Test func shortcutAppliesOnTheNativeGridAndNeverTakesOver() async throws {
+    func model(_ backend: FakeChargeBackend) -> BatteryViewModel {
+        let preferences = testPreferences()
+        return BatteryViewModel(
+            monitor: BatteryMonitor(reader: FakeReader([.success(sample())]), interval: 60, installPowerNotifications: false),
+            preferences: preferences, compatibility: testCompatibility(), controller: controller(backend, preferences: preferences))
+    }
+    let backend = FakeChargeBackend()
+    let managed = model(backend)
+    #expect(await managed.applyLimitFromShortcut(90) != nil) // not started yet
+    managed.start()
+    try await settle { !managed.controller.isBusy }
+    #expect(await managed.applyLimitFromShortcut(90) == nil)
+    #expect(await backend.configuration == NativeChargeConfiguration(enabled: true, limit: 90))
+    #expect(managed.policy.limit == 90 && managed.controller.isManaged)
+    #expect(await managed.applyLimitFromShortcut(100) == nil)
+    #expect(await backend.configuration == NativeChargeConfiguration(enabled: false, limit: 100))
+    let writes = await backend.writes.count
+    #expect(await managed.applyLimitFromShortcut(83) != nil)
+    #expect(await backend.writes.count == writes)
+    managed.stop()
+
+    // A limit someone else registered in macOS needs the app's explicit takeover.
+    let foreign = FakeChargeBackend(NativeChargeConfiguration(enabled: true, limit: 85))
+    let unmanaged = model(foreign)
+    unmanaged.start()
+    try await settle { unmanaged.controller.configuration != nil && !unmanaged.controller.isBusy }
+    let refusal = await unmanaged.applyLimitFromShortcut(95)
+    #expect(refusal?.contains("인계·적용") == true)
+    #expect(await foreign.writes.isEmpty)
+    unmanaged.stop()
 }

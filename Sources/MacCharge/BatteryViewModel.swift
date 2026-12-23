@@ -31,10 +31,14 @@ final class BatteryViewModel: ObservableObject {
     @Published private(set) var isPreparingRemoval = false
     @Published private(set) var removalMessage: String?
     @Published private(set) var osUpdateFinding: OSUpdateCheck.Finding?
+    @Published private(set) var healthHistory: [BatteryHealthRecord]
     private var pendingOSVersion: String?
     private let osVersion: String
     private let notifyOSUpdate: (OSUpdateCheck.Finding) -> Void
     private let notifyHeat: (_ celsius: Double, _ threshold: Double) -> Void
+    private let notifyCalibration: (_ limit: Int) -> Void
+    /// One alert per calibration request, re-armed when powerd clears it.
+    private var calibrationAlerted = false
     /// Rising-edge latch: one alert per overheat, re-armed after cooling 2°C below the threshold.
     private var heatAlertArmed = true
     private var pendingApplyTask: Task<Void, Never>?
@@ -44,10 +48,12 @@ final class BatteryViewModel: ObservableObject {
          controlRefreshInterval: TimeInterval = 60, now: @escaping () -> Date = Date.init,
          osVersion: String = OSUpdateCheck.currentOSVersion,
          notifyOSUpdate: @escaping (OSUpdateCheck.Finding) -> Void = OSUpdateCheck.notify,
-         notifyHeat: @escaping (_ celsius: Double, _ threshold: Double) -> Void = BatteryViewModel.postHeatAlert) {
+         notifyHeat: @escaping (_ celsius: Double, _ threshold: Double) -> Void = BatteryViewModel.postHeatAlert,
+         notifyCalibration: @escaping (_ limit: Int) -> Void = BatteryViewModel.postCalibrationAlert) {
         self.osVersion = osVersion
         self.notifyOSUpdate = notifyOSUpdate
         self.notifyHeat = notifyHeat
+        self.notifyCalibration = notifyCalibration
         self.controller = controller ?? ChargeController(preferences: preferences, compatibility: {
             await compatibility.refresh()
         })
@@ -58,6 +64,7 @@ final class BatteryViewModel: ObservableObject {
         self.monitor = monitor
         self.preferences = preferences
         self.policy = preferences.loadPolicy()
+        self.healthHistory = preferences.batteryHealthHistory
         for publisher in [preferences.objectWillChange.eraseToAnyPublisher(),
                           self.controller.objectWillChange.eraseToAnyPublisher(),
                           topUp.objectWillChange.eraseToAnyPublisher(),
@@ -77,6 +84,11 @@ final class BatteryViewModel: ObservableObject {
             self.lastAdapter = sample.adapterConnected
             self.topUp.observe(sample, status: self.monitor.status)
             self.reviewHeat(sample)
+            self.reviewCalibration(sample)
+            if self.started, let updated = BatteryHealthLog.adding(sample, to: self.healthHistory) {
+                self.healthHistory = updated
+                self.preferences.saveBatteryHealthHistory(updated)
+            }
             let due = self.lastControlRefresh.map { self.now().timeIntervalSince($0) >= self.controlRefreshInterval } ?? true
             if self.topUp.session?.phase != .restoreNeeded && (adapterChanged || due) { self.requestControlRefresh() }
         }.store(in: &subscriptions)
@@ -252,9 +264,17 @@ final class BatteryViewModel: ObservableObject {
         guard sample.state == .notCharging, sample.adapterConnected == true, !sample.isDrawingBatteryPower,
               let attached = monitor.lastAdapterChange, let percent = sample.percentage,
               (0..<Self.chargeStartWindow).contains(sample.timestamp.timeIntervalSince(attached)) else { return false }
-        return percent < (appliedLimit ?? 100)
+        return percent < (isCalibrating ? 100 : appliedLimit ?? 100)
     }
     static let chargeStartWindow: TimeInterval = 90
+    /// macOS's periodic charge-to-full, which the native limit cannot stop: powerd's
+    /// request, or (if that signal is missing) charging above the registered limit.
+    var isCalibrating: Bool {
+        guard let sample = monitor.snapshot, sample.adapterConnected == true,
+              let percent = sample.percentage, percent < 100 else { return false }
+        if sample.calibrationRequested == true { return sample.state == .charging || sample.state == .notCharging }
+        return sample.state == .charging && appliedLimit.map { percent > $0 } == true
+    }
     /// What macOS will do next under the registered limit. Measured on this Mac:
     /// powerd re-reads the limit about once a minute, so after raising it charging
     /// resumes within ~1 minute (43s and ~60s observed), even 5% below the limit.
@@ -263,9 +283,10 @@ final class BatteryViewModel: ObservableObject {
         if sample.adapterConnected == false { return "배터리 사용 중 · 연결하면 \(limit)%까지 충전" }
         // Charging above the limit is macOS's periodic charge-to-full (calibration, measured
         // after 21 days without a full charge); the native limit cannot stop it.
-        if sample.state == .charging { return percent > limit ? "macOS 보정 충전 중 · 100%까지" : "\(limit)%까지 충전 중" }
+        if sample.state == .charging { return isCalibrating ? "macOS 보정 충전 중 · 100%까지" : "\(limit)%까지 충전 중" }
         if sample.state == .fullyCharged { return "100% 충전 완료 · 이후 \(limit)%로 관리" }
         if sample.isDrawingBatteryPower { return percent > limit ? "상한 \(limit)%까지 배터리 사용 중" : "배터리 사용 중 · 외부 전원 연결됨" }
+        if isCalibrating { return "곧 100%까지 macOS 보정 충전 (최대 약 1분)" }
         if percent >= limit { return "상한 \(limit)% 도달 · 충전 중지" }
         return "곧 \(limit)%까지 충전 (최대 약 1분)"
     }
@@ -296,6 +317,17 @@ final class BatteryViewModel: ObservableObject {
               celsius >= threshold, heatAlertArmed else { return }
         heatAlertArmed = false
         notifyHeat(celsius, threshold)
+    }
+    private func reviewCalibration(_ sample: BatterySnapshot) {
+        guard let requested = sample.calibrationRequested else { return }
+        guard requested else { calibrationAlerted = false; return }
+        guard started, !calibrationAlerted, let limit = appliedLimit else { return }
+        calibrationAlerted = true
+        notifyCalibration(limit)
+    }
+    nonisolated static func postCalibrationAlert(limit: Int) {
+        SystemNotification.post(id: "MacCharge.calibration", title: "macOS 배터리 보정 충전",
+            body: "마지막 완충 후 오래 지나 macOS가 \(limit)% 상한을 잠시 넘겨 100%까지 충전합니다. 정상 동작이며, 완충 후 배터리를 사용해 \(limit)% 아래로 내려가면 다시 상한이 적용됩니다.")
     }
     nonisolated static func postHeatAlert(celsius: Double, threshold: Double) {
         SystemNotification.post(id: "MacCharge.heatProtection", title: "배터리 온도가 높습니다",
@@ -421,6 +453,30 @@ final class BatteryViewModel: ObservableObject {
         pendingApplyTask?.cancel()
         pendingApplyTask = nil
         await applyLimit(takeOverSystemSetting: requiresSystemSettingTakeover)
+    }
+    /// Shortcuts action. Same rules as the popover's automatic apply: a limit that
+    /// MacCharge did not register is never taken over without the app's button.
+    /// Returns nil once macOS reports the new limit, otherwise the reason.
+    func applyLimitFromShortcut(_ value: Int) async -> String? {
+        guard [80, 85, 90, 95, 100].contains(value) else { return "지원 상한은 80~100%의 5% 간격입니다." }
+        guard started, !isPreparingRemoval, !topUp.hasPendingSession else {
+            return "Top Up 또는 제거 준비 중에는 상한을 바꿀 수 없습니다."
+        }
+        let report = await compatibility.refresh()
+        guard report.canApply else { return report.summary }
+        if controller.configuration == nil { await controller.refresh() }
+        guard !requiresSystemSettingTakeover else {
+            return "MacCharge가 등록하지 않은 상한이 macOS에 있습니다. MacCharge에서 ‘인계·적용’을 먼저 실행하세요."
+        }
+        pendingApplyTask?.cancel()
+        pendingApplyTask = nil
+        setLimit(value)
+        await applyLimit()
+        let target = NativeChargeConfiguration(enabled: value < 100, limit: value)
+        guard controller.isManaged, controller.configuration == target else {
+            return controller.errorMessage ?? "충전 상한을 적용하지 못했습니다."
+        }
+        return nil
     }
     func startTopUp() async {
         guard !isPreparingRemoval else { return }

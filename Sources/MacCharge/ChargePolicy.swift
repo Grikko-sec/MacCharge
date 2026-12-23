@@ -86,6 +86,12 @@ final class PreferencesService: ObservableObject {
     }
     var needsFirstLaunchPresentation: Bool { !defaults.bool(forKey: "hasPresentedSettings") }
     func markFirstLaunchPresented() { defaults.set(true, forKey: "hasPresentedSettings") }
+    var batteryHealthHistory: [BatteryHealthRecord] {
+        defaults.data(forKey: "batteryHealthHistory").flatMap { try? JSONDecoder().decode([BatteryHealthRecord].self, from: $0) } ?? []
+    }
+    func saveBatteryHealthHistory(_ records: [BatteryHealthRecord]) {
+        defaults.set(try? JSONEncoder().encode(records), forKey: "batteryHealthHistory")
+    }
     var lastCheckedOSVersion: String? { defaults.string(forKey: "lastCheckedOSVersion") }
     func markOSVersionChecked(_ version: String) { defaults.set(version, forKey: "lastCheckedOSVersion") }
     func applyAppearance() { applyDockVisibility(showDockIcon) }

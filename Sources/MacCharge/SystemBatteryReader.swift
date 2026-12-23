@@ -1,6 +1,7 @@
 import Foundation
 import IOKit
 import IOKit.ps
+import notify
 
 protocol BatteryReading: Sendable {
     func read() async throws -> BatterySnapshot
@@ -8,6 +9,8 @@ protocol BatteryReading: Sendable {
 
 /// Actor keeps synchronous IOKit reads off the UI actor; no subprocesses or SMC calls.
 actor SystemBatteryReader: BatteryReading {
+    private var calibrationToken: Int32?
+
     func read() throws -> BatterySnapshot {
         PowerTrace.record("read.begin")
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -35,9 +38,25 @@ actor SystemBatteryReader: BatteryReading {
             keys: ["Watts", "Current", "AdapterVoltage"])
         var value = BatteryDecoder.decode(power: power, registry: registry,
                                           pack: Self.registryProperties(className: "AppleSmartBatteryPack"), timestamp: Date())
+        value.calibrationRequested = calibrationRequested()
         value.traceEvents = PowerTrace.events
         PowerTrace.record("read.decoded", PowerTrace.describe(value))
         return value
+    }
+
+    /// powerd posts this name when it overrides the limit to charge to full (about three
+    /// weeks after the last full charge, measured). Its state reads 0 while no request is
+    /// active; a non-zero state during a request is expected but not yet observed.
+    private func calibrationRequested() -> Bool? {
+        if calibrationToken == nil {
+            var token: Int32 = 0
+            guard notify_register_check("com.apple.system.powersources.chargingtofulloverride", &token) == NOTIFY_STATUS_OK
+            else { return nil }
+            calibrationToken = token
+        }
+        var state: UInt64 = 0
+        guard let token = calibrationToken, notify_get_state(token, &state) == NOTIFY_STATUS_OK else { return nil }
+        return state != 0
     }
 
     private static func registryProperties(className: String) -> [String: Any]? {

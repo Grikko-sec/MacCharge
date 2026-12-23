@@ -7,9 +7,11 @@ enum UIReview {
     static func render(to directory: URL) async throws {
         _ = NSApplication.shared
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let domain = "MacCharge.UIReview.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: domain)!
-        defer { defaults.removePersistentDomain(forName: domain) }
+        // A suite name that is an absolute path is stored as that file, outside ~/Library/Preferences.
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("MacCharge.UIReview.\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let defaults = UserDefaults(suiteName: scratch.appendingPathComponent("defaults").path)!
         let preferences = PreferencesService(defaults: defaults, applyDockVisibility: { _ in })
         let monitor = BatteryMonitor()
         let backend = NativePowerBackend()
@@ -43,6 +45,13 @@ enum UIReview {
                 Toggle("미지원", isOn: .constant(false)).disabled(true)
             }.toggleStyle(ChargeSwitchStyle(showsLabel: true)).padding(24), size: NSSize(width: 360, height: 180),
                 appearance: appearance, to: directory.appendingPathComponent("switches-\(name).png"))
+            // Illustrative records: the app itself records one reading per day.
+            let days = (0..<120).map { day in
+                BatteryHealthRecord(day: Calendar.current.startOfDay(for: Date().addingTimeInterval(Double(day - 119) * 86_400)),
+                    maximumCapacityMAh: 8600 - day, designCapacityMAh: 8579, cycleCount: 120 + day / 2)
+            }
+            try renderView(Form { BatteryHealthSection(records: days) }.formStyle(.grouped), size: NSSize(width: 700, height: 330),
+                           appearance: appearance, to: directory.appendingPathComponent("health-trend-\(name).png"))
             try renderView(BatteryPopover(viewModel: model), size: NSSize(width: 400, height: 550),
                            appearance: appearance, to: directory.appendingPathComponent("popover-\(name).png"))
             for section in PreferencesSection.allCases {

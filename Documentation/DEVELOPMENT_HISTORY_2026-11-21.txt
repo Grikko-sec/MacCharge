@@ -625,3 +625,10 @@ AlDente 수준으로 개선하고 디버깅까지 할 것.
   6) 단축어 '충전 상한 설정'(App Intents): SwiftPM은 메타데이터를 만들지 않아 package-app.sh가
      -emit-const-values 컴파일 후 Xcode appintentsmetadataprocessor로 Metadata.appintents 생성.
   Apple Developer ID 서명·공증(연 $99)은 사용자 결정으로 제외.
+
+[28. 빌드 33 — 설정 화면 구성 정리 (2026-12-23 KST)]
+- 대시보드를 뺀 설정 화면이 비어 보이는 문제: 페이지마다 머리글(아이콘·제목·설명)이 없고 내용이
+  왼쪽 위에 몰려 있었음. 공통 틀 SettingsLayout.swift(SettingsPage·SettingsGroup·SettingsRow) 추가.
+- 충전 제어: 잔량 막대·다음 동작 카드, 80~100% 구분 선택, 적용·해제, 상태(충돌·마지막 확인·어댑터).
+- 수면 행동·에너지 사용·바로 가기(키보드·팝오버 키·단축어 앱)·팝오버·메뉴바·기타·정보를 같은 틀로
+  재구성. 확장 기능·배터리 상세에 머리글 추가. 기능 변경 없음.

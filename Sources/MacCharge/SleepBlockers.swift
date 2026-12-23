@@ -50,30 +50,22 @@ enum SleepBlockers {
     }
 }
 
-/// Lists current sleep blockers in Settings › Sleep; read on appear and on demand.
-struct SleepBlockersCard: View {
+/// Rows of current sleep blockers for Settings › Sleep; read on appear and on demand.
+struct SleepBlockersRows: View {
     @State private var blockers: [SleepBlocker] = []
     @State private var checkedAt: Date?
     var body: some View {
-        ReferenceCard {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("지금 잠자기를 막는 항목").font(.system(size: 13, weight: .semibold))
-                    Spacer()
-                    Button("새로 고침") { refresh() }.controlSize(.small)
-                }
-                if blockers.isEmpty {
-                    Text("없음 · 유휴 시간이 지나면 잠자기에 들어갑니다.").font(.caption).foregroundStyle(.secondary)
-                }
-                ForEach(blockers) { blocker in
-                    HStack(alignment: .top) {
-                        Text(blocker.process)
-                        Spacer()
-                        Text(blocker.reason).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.trailing)
-                    }.font(.caption).textSelection(.enabled)
-                }
-                Text("화면만 잠그면 위 항목이 유휴 잠자기를 막아 배터리가 계속 줄 수 있습니다. 덮개를 닫으면 대부분 잠자기에 들어갑니다. 확인: \(checkedAt?.formatted(date: .omitted, time: .standard) ?? "N/A")")
-                    .font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRow(icon: blockers.isEmpty ? "moon.zzz" : "exclamationmark.triangle", title: blockers.isEmpty ? "없음" : "\(blockers.count)개 항목",
+                        detail: "확인 \(checkedAt?.formatted(date: .omitted, time: .standard) ?? "N/A")",
+                        tint: blockers.isEmpty ? .green : .orange) {
+                Button("새로 고침") { refresh() }.controlSize(.small)
+            }
+            ForEach(blockers) { blocker in
+                RowDivider()
+                SettingsRow(icon: blocker.reason.hasPrefix("오디오") ? "speaker.wave.2" : "gearshape.2", title: blocker.process,
+                            tint: .secondary, value: blocker.reason)
+                    .textSelection(.enabled)
             }
         }
         .onAppear { refresh() }

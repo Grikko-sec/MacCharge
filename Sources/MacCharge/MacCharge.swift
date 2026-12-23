@@ -504,13 +504,13 @@ enum PreferencesSection: String, CaseIterable {
         case .dashboard: "배터리와 충전 상태를 한눈에 확인하세요."
         case .sleep: "잠자기 동작과 충전 중 유휴 잠자기 방지"
         case .energy: "시스템 에너지 상태 및 MacCharge 리소스"
-        case .shortcuts: "키보드로 자주 사용하는 화면 열기"
+        case .shortcuts: "키보드 단축키와 단축어 앱 동작"
         case .popover: "메뉴바 팝오버의 표시 항목"
         case .charging: "요청한 상한과 시스템에 등록된 값을 구분합니다."
         case .features: "지원되는 기능과 검증이 필요한 기능을 구분합니다."
         case .battery: "시스템이 제공하는 배터리 상세 정보입니다."
         case .menuBar: "배터리 아이콘과 백분율 표시를 선택하세요."
-        case .general: "앱 표시 및 로그인 자동 실행을 설정하세요."
+        case .general: "시작 · 업데이트 · 제거 준비"
         case .about: "MacCharge 배터리 충전 관리"
         }
     }
@@ -599,123 +599,144 @@ struct PreferencesWindow: View {
         .accessibilityAddTraits(section == item ? .isSelected : [])
     }
     private var menuBar: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                Text("메뉴 막대 아이콘 스타일").font(.system(size: 14, weight: .bold))
-                ReferenceCard {
-                    HStack(spacing: 12) {
-                        ForEach([MenuBarBatteryIcon.State.charging, .holding, .unplugged], id: \.rawValue) { state in
-                            VStack(spacing: 16) {
-                                HStack(spacing: 6) {
-                                    if viewModel.preferences.showBatteryPercentage {
-                                        Text(viewModel.percentageText).font(.system(size: 13)).monospacedDigit()
-                                    }
-                                    if let icon = MenuBarBatteryIcon.image(for: state) {
-                                        Image(nsImage: icon).renderingMode(.template)
-                                            .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
-                                            .accessibilityLabel(state.title)
-                                    }
-                                }.frame(height: 32)
-                                Text(state.title).font(.system(size: 13, weight: .semibold))
+        SettingsPage(section: .menuBar) {
+            SettingsGroup(title: "아이콘 스타일", footer: "전원 연결과 충전 상태에 따라 자동으로 바뀝니다.") {
+                HStack(spacing: 12) {
+                    ForEach([MenuBarBatteryIcon.State.charging, .holding, .unplugged], id: \.rawValue) { state in
+                        VStack(spacing: 14) {
+                            HStack(spacing: 6) {
+                                if viewModel.preferences.showBatteryPercentage {
+                                    Text(viewModel.percentageText).font(.system(size: 13)).monospacedDigit()
+                                }
+                                if let icon = MenuBarBatteryIcon.image(for: state) {
+                                    Image(nsImage: icon).renderingMode(.template)
+                                        .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
+                                        .accessibilityLabel(state.title)
+                                }
                             }
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity).frame(height: 44)
+                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+                            Text(state.title).font(.system(size: 12, weight: .semibold))
                         }
-                    }.padding(.vertical, 10)
+                        .frame(maxWidth: .infinity)
+                    }
+                }.padding(.vertical, 8)
+            }
+            SettingsGroup(title: "표시", footer: "백분율을 숨겨도 상태 아이콘은 유지됩니다. Dock 아이콘이 꺼져 있으면 메뉴바 아이콘은 끌 수 없습니다.") {
+                SettingsRow(icon: "percent", title: "배터리 백분율 표시", tint: .gray) {
+                    Toggle("배터리 백분율 표시", isOn: Binding(get: { viewModel.preferences.showBatteryPercentage },
+                        set: { viewModel.preferences.setShowBatteryPercentage($0) })).labelsHidden()
+                        .disabled(!viewModel.preferences.showMenuBarIcon)
                 }
-                Toggle("배터리 백분율 표시", isOn: Binding(get: { viewModel.preferences.showBatteryPercentage },
-                    set: { viewModel.preferences.setShowBatteryPercentage($0) }))
-                    .toggleStyle(.checkbox).disabled(!viewModel.preferences.showMenuBarIcon)
-                HStack {
-                    Label("메뉴바 아이콘 표시", systemImage: "menubar.rectangle")
-                    Spacer()
+                RowDivider()
+                SettingsRow(icon: "menubar.rectangle", title: "메뉴바 아이콘 표시", tint: .gray) {
                     Toggle("메뉴바 아이콘 표시", isOn: Binding(get: { viewModel.preferences.showMenuBarIcon }, set: {
                         viewModel.preferences.setVisibility(dock: viewModel.preferences.showDockIcon, menuBar: $0)
                     })).labelsHidden().disabled(!viewModel.preferences.showDockIcon)
-                }.toggleStyle(ChargeSwitchStyle()).tint(.blue)
-                Text("백분율을 숨겨도 상태 아이콘은 유지됩니다. 전원 연결과 충전 상태에 따라 자동으로 바뀝니다.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }.font(.system(size: 13)).padding(20).padding(.top, 12)
-        }
+                }
+            }
+        }.toggleStyle(ChargeSwitchStyle()).tint(.blue)
     }
     private var general: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                HStack {
-                    Label("로그인 시 자동 실행", systemImage: "arrow.right.to.line")
-                    Spacer()
+        SettingsPage(section: .general) {
+            SettingsGroup(title: "시작", footer: "앱에 접근할 수 있도록 Dock 또는 메뉴바 아이콘 하나는 표시합니다. 설정은 자동 저장되며, 모양은 시스템 라이트·다크 모드를 따릅니다.") {
+                SettingsRow(icon: "arrow.right.to.line", title: "로그인 시 자동 실행", tint: .gray) {
                     Toggle("로그인 시 자동 실행", isOn: Binding(get: { viewModel.login.enabled }, set: { viewModel.login.setEnabled($0) }))
                         .labelsHidden().disabled(!viewModel.login.isAppBundle)
                 }
                 if viewModel.login.requiresApproval {
-                    Button("시스템 설정에서 로그인 항목 허용") { viewModel.login.openSettings() }
+                    Button("시스템 설정에서 로그인 항목 허용") { viewModel.login.openSettings() }.padding(.leading, 40).padding(.bottom, 6)
                 }
-                if let message = viewModel.login.errorMessage { Text(message).font(.caption).foregroundStyle(.red) }
-                HStack {
-                    Label("Dock 아이콘 표시", systemImage: "dock.rectangle")
-                    Spacer()
+                if let message = viewModel.login.errorMessage {
+                    Text(message).font(.caption).foregroundStyle(.red).padding(.leading, 40).padding(.bottom, 6)
+                }
+                RowDivider()
+                SettingsRow(icon: "dock.rectangle", title: "Dock 아이콘 표시", tint: .gray) {
                     Toggle("Dock 아이콘 표시", isOn: Binding(get: { viewModel.preferences.showDockIcon }, set: {
                         viewModel.preferences.setVisibility(dock: $0, menuBar: viewModel.preferences.showMenuBarIcon)
                     })).labelsHidden().disabled(!viewModel.preferences.showMenuBarIcon)
                 }
-                ReferenceCard {
-                    Text("앱에 접근할 수 있도록 Dock 또는 메뉴바 아이콘 하나는 표시합니다. 설정은 자동 저장되며, 모양은 시스템 라이트·다크 모드를 따릅니다.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                ReferenceCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("업데이트", systemImage: "arrow.down.circle").fontWeight(.semibold)
-                        Text("현재 빌드 \(updater.currentBuild) · GitHub Release를 실행할 때와 6시간마다 확인합니다.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        HStack {
-                            Button("업데이트 확인") { updater.check(userInitiated: true) }
-                                .disabled(updater.phase == .checking || updater.phase == .installing)
-                            switch updater.phase {
-                            case .checking: ProgressView().controlSize(.small); Text("확인 중…").font(.caption)
-                            case .upToDate: Text("최신 버전입니다.").font(.caption).foregroundStyle(.secondary)
-                            case .available(let build): Button("빌드 \(build) 설치 후 다시 실행") { updater.install() }
-                            case .installing: ProgressView().controlSize(.small); Text("업데이트 중…").font(.caption)
-                            case .failed(let message): Text(message).font(.caption).foregroundStyle(.red)
-                            case .idle: EmptyView()
-                            }
-                        }
-                        if case .available = updater.phase, !updater.releaseNotes.isEmpty {
-                            Text(updater.releaseNotes).font(.caption).textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+            }
+            SettingsGroup(title: "업데이트", footer: "GitHub Release를 실행할 때와 6시간마다 확인합니다. 체크섬과 배포 서명이 맞을 때만 설치합니다.") {
+                SettingsRow(icon: "arrow.down.circle", title: "현재 빌드 \(updater.currentBuild)", detail: updateStatus, tint: .blue) {
+                    switch updater.phase {
+                    case .available(let build): Button("빌드 \(build) 설치 후 다시 실행") { updater.install() }.buttonStyle(.borderedProminent)
+                    case .checking, .installing: ProgressView().controlSize(.small)
+                    default: Button("업데이트 확인") { updater.check(userInitiated: true) }
                     }
+                }.controlSize(.small)
+                if case .available = updater.phase, !updater.releaseNotes.isEmpty {
+                    Text(updater.releaseNotes).font(.caption).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true).padding(.leading, 40).padding(.bottom, 8)
                 }
-                ReferenceCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("설정 복원 및 제거 준비", systemImage: "arrow.uturn.backward.circle").fontWeight(.semibold)
-                        Text("잠자기 방지를 끄고, MacCharge가 저장한 원래 충전 설정으로 복원한 뒤 로그인 실행을 해제합니다. 앱 파일은 삭제하지 않습니다.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        HStack {
-                            Button("충전 설정 복원 및 제거 준비") { Task { await viewModel.restoreForRemoval() } }
-                                .disabled(viewModel.isPreparingRemoval || viewModel.controller.isBusy || viewModel.topUp.isBusy)
-                            if viewModel.isPreparingRemoval { ProgressView().controlSize(.small) }
-                        }
-                        if let message = viewModel.removalMessage { Text(message).font(.caption).textSelection(.enabled) }
-                    }
+            }
+            SettingsGroup(title: "제거 준비", footer: "잠자기 방지를 끄고, MacCharge가 저장한 원래 충전 설정으로 복원한 뒤 로그인 실행을 해제합니다. 앱 파일은 삭제하지 않습니다.") {
+                SettingsRow(icon: "arrow.uturn.backward.circle", title: "설정 복원 및 제거 준비", detail: viewModel.removalMessage, tint: .red) {
+                    HStack {
+                        if viewModel.isPreparingRemoval { ProgressView().controlSize(.small) }
+                        Button("복원 및 제거 준비") { Task { await viewModel.restoreForRemoval() } }
+                            .disabled(viewModel.isPreparingRemoval || viewModel.controller.isBusy || viewModel.topUp.isBusy)
+                    }.controlSize(.small)
                 }
-            }.font(.system(size: 13)).toggleStyle(ChargeSwitchStyle()).tint(.blue).padding(20).padding(.top, 12)
-        }.onAppear { viewModel.login.refresh() }
+            }
+        }
+        .toggleStyle(ChargeSwitchStyle()).tint(.blue)
+        .onAppear { viewModel.login.refresh() }
     }
-    private var features: some View { ChargeFeaturesView(viewModel: viewModel) }
+    private var updateStatus: String {
+        switch updater.phase {
+        case .idle: "확인 전"
+        case .checking: "확인 중…"
+        case .upToDate: "최신 버전입니다."
+        case .available(let build): "빌드 \(build)을 설치할 수 있습니다."
+        case .installing: "업데이트 중…"
+        case .failed(let message): message
+        }
+    }
+    private var features: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SettingsPageHeader(section: .features).padding(.horizontal, 28).padding(.top, 36)
+            ChargeFeaturesView(viewModel: viewModel)
+        }
+    }
     private var details: some View {
-        Form {
-            BatteryHealthSection(records: viewModel.healthHistory)
-            if viewModel.isStale { Text("이전 성공 값입니다. 현재 상태와 다를 수 있습니다.").foregroundStyle(.orange) }
-            ForEach(viewModel.details) { LabeledContent($0.title, value: $0.value) }
-        }.formStyle(.grouped)
+        VStack(alignment: .leading, spacing: 8) {
+            SettingsPageHeader(section: .battery).padding(.horizontal, 28).padding(.top, 36)
+            Form {
+                BatteryHealthSection(records: viewModel.healthHistory)
+                Section("현재 측정값") {
+                    if viewModel.isStale { Text("이전 성공 값입니다. 현재 상태와 다를 수 있습니다.").foregroundStyle(.orange) }
+                    ForEach(viewModel.details) { LabeledContent($0.title, value: $0.value) }
+                }
+            }.formStyle(.grouped)
+        }
     }
     private var about: some View {
-        VStack(spacing: 14) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 80, height: 80)
-            Text("MacCharge 1.0").font(.title2.bold())
-            Text("배터리 충전 관리").foregroundStyle(.secondary)
-            Text("상한 설정 등록과 실제 충전 상태를 구분해 표시합니다. macOS는 배터리 상태 추정을 위해 설정된 상한보다 더 충전할 수 있습니다. 재부팅·잠자기 중 유지 시험은 별도로 확인해야 합니다.")
-                .font(.caption).multilineTextAlignment(.center).padding(.horizontal, 30)
-            Text("로컬 개발용 서명 · 배포용 공증 전").font(.caption).foregroundStyle(.secondary)
+        SettingsPage(section: .about) {
+            ReferenceCard {
+                HStack(spacing: 18) {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("MacCharge").font(.title2.bold())
+                        Text("버전 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0") · 빌드 \(updater.currentBuild)")
+                            .foregroundStyle(.secondary).monospacedDigit()
+                        Text("상한 설정 등록과 실제 충전 상태를 구분해 표시하는 배터리 충전 관리 앱").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }.padding(.vertical, 6)
+            }
+            SettingsGroup(title: "동작 방식", footer: "macOS는 배터리 상태 추정을 위해 설정된 상한보다 더 충전할 수 있습니다(보정 충전). 이때 알림과 팝오버로 알려 줍니다.") {
+                SettingsRow(icon: "battery.75percent", title: "충전 제어", detail: "macOS 네이티브 충전 상한(80~100%) · SMC 쓰기 없음", tint: .green, value: "네이티브")
+                RowDivider()
+                SettingsRow(icon: "eye", title: "배터리 정보", detail: "IOPowerSources · IORegistry 읽기 전용", tint: .blue, value: "읽기 전용")
+            }
+            SettingsGroup(title: "배포") {
+                SettingsRow(icon: "signature", title: "서명", detail: "앱은 로컬 ad-hoc 서명 · 업데이트는 배포 서명(Ed25519)으로 확인", tint: .gray, value: "공증 안 함")
+                RowDivider()
+                SettingsRow(icon: "link", title: "소스 코드 · Release", detail: "github.com/Grikko-sec/MacCharge", tint: .blue) {
+                    Button("열기") { NSWorkspace.shared.open(URL(string: "https://github.com/Grikko-sec/MacCharge")!) }.controlSize(.small)
+                }
+            }
         }
     }
 }
